@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codex LiveWall</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="ambient a1"></div><div class="ambient a2"></div>
+  <header class="topbar">
+    <div class="brand"><div class="mark"><span></span></div><div><strong>Codex LiveWall</strong><small>原生高帧率动态视频壁纸</small></div></div>
+    <div class="top-status"><span id="connDot" class="dot"></span><span id="connText">正在连接…</span><span class="version" id="version">v0.1.0</span></div>
+  </header>
+
+  <main>
+    <section class="hero" id="hero">
+      <div class="hero-backdrop" id="heroBackdrop"></div>
+      <div class="hero-shade"></div>
+      <div class="hero-content">
+        <div class="eyebrow"><span class="pulse"></span><span id="heroState">播放中</span></div>
+        <h1 id="activeTitle">等待视频壁纸</h1>
+        <p id="activeMeta">服务正在扫描 Wallpaper Engine 本地视频库</p>
+        <div class="hero-actions">
+          <button class="primary" id="toggleBtn"><span id="toggleIcon">Ⅱ</span><span id="toggleText">暂停壁纸</span></button>
+          <button id="nextBtn">下一条 <span>→</span></button>
+          <button id="scanBtn">重新扫描</button>
+        </div>
+      </div>
+      <div class="live-readout">
+        <div><span>实测帧率</span><strong id="fpsValue">—</strong><small>FPS</small></div>
+        <div><span>原始分辨率</span><strong id="resValue">—</strong></div>
+        <div><span>过渡状态</span><strong id="transitionValue">稳定</strong></div>
+      </div>
+    </section>
+
+    <div class="grid">
+      <section class="panel library-panel">
+        <div class="panel-head"><div><span class="kicker">WALLPAPER ENGINE LIBRARY</span><h2>视频壁纸库 <em id="libraryCount">0</em></h2></div><button class="ghost" id="playCustomBtn" hidden>播放选中项</button></div>
+        <div class="toolbar"><div class="search"><span>⌕</span><input id="searchInput" placeholder="搜索标题或 Workshop ID…"></div><div class="segmented" id="modeTabs"><button data-filter="all" class="on">全部</button><button data-filter="playable">可播放</button><button data-filter="cached">已缓冲</button></div></div>
+        <div id="libraryGrid" class="library-grid"><div class="empty">正在读取本地库…</div></div>
+      </section>
+
+      <aside class="side">
+        <section class="panel settings-panel">
+          <div class="panel-head"><div><span class="kicker">PLAYBACK</span><h2>轮换设置</h2></div><span class="save-hint" id="saveHint">自动保存</span></div>
+          <div class="field"><label for="intervalInput">切换间隔</label><div class="input-unit"><input id="intervalInput" type="number" min="5" max="86400" step="5"><span>秒</span></div><small>默认 300 秒，即每 5 分钟自动切换。</small></div>
+          <div class="field"><label>选择方式</label><div class="choice-grid"><button data-order="random" class="choice"><b>随机</b><small>避开当前壁纸</small></button><button data-order="sequential" class="choice"><b>顺序</b><small>按列表依次播放</small></button></div></div>
+          <div class="field switch-row"><div><label for="customToggle">使用自定义列表</label><small>关闭时自动纳入以后新增的全部视频壁纸</small></div><label class="switch"><input id="customToggle" type="checkbox"><i></i></label></div>
+          <div class="field range-row"><div><label for="fadeInput">切换淡化</label><output id="fadeOutput">1200 ms</output></div><input id="fadeInput" type="range" min="250" max="5000" step="50"></div>
+          <div class="field range-row"><div><label for="scrimInput">玻璃模式背景压暗</label><output id="scrimOutput">82%</output></div><input id="scrimInput" type="range" min="20" max="100" step="1"></div>
+          <div class="field runtime-note"><div class="note-icon">i</div><div><b>原始视频直通</b><p>直接播放工坊 MP4/WebM，不重新编码成低帧率图片。循环结束前由第二播放器继续运动并交叉淡化。</p></div></div>
+        </section>
+
+        <section class="panel system-panel"><div class="panel-head"><div><span class="kicker">SYSTEM</span><h2>运行状态</h2></div></div><dl><div><dt>Codex 连接</dt><dd id="sysConn">—</dd></div><div><dt>显示模式</dt><dd id="sysMode">—</dd></div><div><dt>已缓冲</dt><dd id="sysCache">—</dd></div><div><dt>下次轮换</dt><dd id="sysNext">—</dd></div><div><dt>轮换计数</dt><dd id="sysCount">0</dd></div><div><dt>控制端</dt><dd id="sysControl" class="mono">127.0.0.1</dd></div></dl><p class="error-line" id="errorLine"></p></section>
+      </aside>
+    </div>
+  </main>
+  <div id="toast" class="toast"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

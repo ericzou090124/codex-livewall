@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ConfigStore, DEFAULT_CONFIG, normalizeConfig } from '../src/config.mjs';
+
+test('defaults target five minute random rotation and safe bounded playback', () => {
+  assert.equal(DEFAULT_CONFIG.rotationSeconds, 300);
+  assert.equal(DEFAULT_CONFIG.order, 'random');
+  assert.equal(DEFAULT_CONFIG.cdpPort, 9337);
+  assert.deepEqual(DEFAULT_CONFIG.playlist, []);
+});
+
+test('normalizer validates enum values, de-duplicates playlist and clamps ranges', () => {
+  const value = normalizeConfig({ rotationSeconds: 1, crossfadeMs: 99999, order: 'sequential', playlist: ['123', '123', 'bad', 456], glassScrim: 2 });
+  assert.equal(value.rotationSeconds, 5);
+  assert.equal(value.crossfadeMs, 5000);
+  assert.equal(value.order, 'sequential');
+  assert.deepEqual(value.playlist, ['123', '456']);
+  assert.equal(value.glassScrim, 1);
+  assert.throws(() => normalizeConfig({ order: 'shuffle' }), /random or sequential/);
+});
+
+test('config store persists atomically and reloads external edits', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clw-config-'));
+  const file = path.join(directory, 'config.json');
+  const store = new ConfigStore(file);
+  assert.equal(store.value.rotationSeconds, 300);
+  store.update({ rotationSeconds: 600, order: 'sequential', playlist: ['42'] });
+  const second = new ConfigStore(file);
+  assert.equal(second.value.rotationSeconds, 600);
+  assert.equal(second.value.order, 'sequential');
+  assert.deepEqual(second.value.playlist, ['42']);
+  fs.rmSync(directory, { recursive: true, force: true });
+});

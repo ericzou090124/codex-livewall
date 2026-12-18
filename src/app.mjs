@@ -1,0 +1,383 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { CdpConnection, discoverCodexTarget } from './cdp.mjs';
+import { installCodexLiveWall } from './client-runtime.js';
+import { scanVideoLibrary } from './library.mjs';
+import { VERSION } from './paths.mjs';
+
+const CHUNK_BYTES = 256 * 1024;
+const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' };
+
+function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+export class LiveWallService {
+  constructor({ configStore, paths, log = console.log }) {
+    this.configStore = configStore;
+    this.paths = paths;
+    this.logSink = log;
+    this.library = { items: [], types: {}, roots: [], scannedAt: null };
+    this.state = this.#loadState();
+    this.connection = null;
+    this.runtimeInjected = false;
+    this.delivered = new Map();
+    this.ticking = false;
+    this.timer = null;
+    this.startedAt = new Date().toISOString();
+    this.lastScanMonotonic = 0;
+    this.connectionState = 'starting';
+    this.connectionError = null;
+    this.scanError = null;
+    this.failedUntil = new Map();
+    this.lastRuntime = null;
+    this.lastTickAt = null;
+  }
+
+  #loadState() {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.paths.state, 'utf8').replace(/^\uFEFF/, ''));
+      return {
+        currentId: raw.currentId || null, lastSwitchAt: Number(raw.lastSwitchAt) || null,
+        rotationCount: Number(raw.rotationCount) || 0, history: Array.isArray(raw.history) ? raw.history.slice(-50) : [],
+        requestNext: Boolean(raw.requestNext), requestPlayId: raw.requestPlayId || null,
+        plannedNextId: raw.plannedNextId || null,
+      };
+    } catch {
+      return { currentId: null, lastSwitchAt: null, rotationCount: 0, history: [], requestNext: false, requestPlayId: null, plannedNextId: null };
+    }
+  }
+
+  saveState() {
+    fs.mkdirSync(this.paths.root, { recursive: true });
+    const temp = `${this.paths.state}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, `${JSON.stringify(this.state, null, 2)}\n`, 'utf8');
+    fs.renameSync(temp, this.paths.state);
+  }
+
+  log(message) {
+    const line = `[${new Date().toISOString()}] ${message}`;
+    this.logSink?.(line);
+    try {
+      fs.mkdirSync(this.paths.root, { recursive: true });
+      try {
+        if (fs.statSync(this.paths.log).size > 2_000_000) fs.renameSync(this.paths.log, `${this.paths.log}.old`);
+      } catch {}
+      fs.appendFileSync(this.paths.log, `${line}\n`, 'utf8');
+    } catch {}
+  }
+
+  getItem(id) { return this.library.items.find((item) => item.id === String(id)); }
+
+  candidates(config = this.configStore.value) {
+    const playable = new Map(this.library.items.filter((item) => item.playable).map((item) => [item.id, item]));
+    const now = Date.now();
+    const usable = [...playable.values()].filter((item) => (this.failedUntil.get(item.id) || 0) <= now);
+    const allowed = config.playlist.length ? config.playlist.map((id) => playable.get(id)).filter(Boolean) : usable;
+    return allowed.filter((item) => (this.failedUntil.get(item.id) || 0) <= now);
+  }
+
+  chooseNext(config = this.configStore.value, currentId = this.state.currentId) {
+    const ordered = this.candidates(config);
+    if (!ordered.length) return null;
+    if (config.order === 'sequential') {
+      const ids = config.playlist.length ? ordered.map((item) => item.id) : [...ordered].sort((a, b) => a.title.localeCompare(b.title, 'zh-CN')).map((item) => item.id);
+      const index = ids.indexOf(currentId);
+      if (index < 0) return ids[0];
+      const next = ids[(index + 1) % ids.length];
+      return next === currentId ? null : next;
+    }
+    let pool = ordered.map((item) => item.id);
+    if (pool.length > 1) pool = pool.filter((id) => id !== currentId);
+    else if (pool[0] === currentId) return null;
+    return pool[crypto.randomInt(0, pool.length)];
+  }
+
+  scanLibrary(force = false) {
+    const now = performance.now();
+    const config = this.configStore.value;
+    if (!force && this.library.items.length && now - this.lastScanMonotonic < config.scanSeconds * 1000) return this.library;
+    try {
+      this.library = scanVideoLibrary({ maxVideoMB: config.maxVideoMB });
+      this.lastScanMonotonic = now;
+      this.scanError = null;
+      this.log(`library scan: ${this.library.items.length} video wallpaper(s) from ${this.library.roots.length} Workshop root(s)`);
+    } catch (error) {
+      this.scanError = String(error?.message || error);
+      this.log(`library scan failed: ${this.scanError}`);
+    }
+    return this.library;
+  }
+
+  markFailed(id, error) {
+    const minutes = [1, 5, 30][Math.min(2, [...this.failedUntil].filter(([key]) => key === id).length)];
+    this.failedUntil.set(id, Date.now() + minutes * 60000);
+    this.log(`media ${id} temporarily skipped for ${minutes}m: ${error}`);
+  }
+
+  async connect() {
+    const { cdpPort } = this.configStore.value;
+    this.connectionState = 'connecting';
+    this.connectionError = null;
+    try {
+      const target = await discoverCodexTarget(cdpPort);
+      if (!target?.webSocketDebuggerUrl) throw new Error(`No Codex renderer on 127.0.0.1:${cdpPort}. Start Codex with a loopback debugging port.`);
+      const connection = await new CdpConnection(target.webSocketDebuggerUrl).connect();
+      connection.targetId = target.id;
+      connection.port = cdpPort;
+      this.connection = connection;
+      this.runtimeInjected = false;
+      this.delivered.clear();
+      this.connectionState = 'connected';
+      this.log(`connected to Codex renderer on loopback port ${cdpPort}`);
+      return true;
+    } catch (error) {
+      this.connectionState = 'waiting-for-codex';
+      this.connectionError = String(error?.message || error);
+      return false;
+    }
+  }
+
+  dropConnection(reason = 'connection lost') {
+    if (this.connection) { try { this.connection.close(); } catch {} }
+    this.connection = null;
+    this.runtimeInjected = false;
+    this.delivered.clear();
+    this.lastRuntime = null;
+    this.connectionState = 'waiting-for-codex';
+    this.connectionError = reason;
+  }
+
+  runtimeConfig(config) {
+    return {
+      crossfadeMs: config.crossfadeMs, loopCrossfadeSeconds: config.loopCrossfadeSeconds,
+      fit: config.fit, overlayOpacity: config.overlayOpacity, glassScrim: config.glassScrim, appearance: config.appearance,
+    };
+  }
+
+  async injectRuntime() {
+    const config = this.runtimeConfig(this.configStore.value);
+    const expression = `(${installCodexLiveWall.toString()})(${JSON.stringify(config)})`;
+    const result = await this.connection.evaluate(expression);
+    this.runtimeInjected = true;
+    this.delivered.clear();
+    this.lastRuntime = result;
+    this.log(`renderer runtime injected (${result.mode} mode)`);
+    return result;
+  }
+
+  async readRuntime() {
+    const value = await this.connection.evaluate(`window.__CODEX_LIVEWALL__ ? window.__CODEX_LIVEWALL__.status() : null`);
+    if (!value) { await this.injectRuntime(); return this.lastRuntime; }
+    this.lastRuntime = value;
+    for (const id of this.delivered.keys()) if (!value.cacheIds.includes(id)) this.delivered.delete(id);
+    return value;
+  }
+
+  async deliver(id) {
+    if (this.delivered.has(id)) return;
+    const item = this.getItem(id);
+    if (!item) throw new Error(`Wallpaper ${id} is no longer in the library`);
+    if (!item.playable) throw new Error(`Video exceeds the configured ${this.configStore.value.maxVideoMB} MiB limit`);
+    const fd = fs.openSync(item.sourcePath, 'r');
+    try {
+      const stat = fs.fstatSync(fd);
+      if (stat.size !== item.bytes) throw new Error('Video changed during transfer; rescan required');
+      const mime = MIME[item.extension] || 'application/octet-stream';
+      const started = Date.now();
+      await this.connection.evaluate(`window.__CODEX_LIVEWALL__.receiveStart(${JSON.stringify(id)},${JSON.stringify(mime)},${stat.size})`);
+      const buffer = Buffer.allocUnsafe(CHUNK_BYTES);
+      let position = 0;
+      while (position < stat.size) {
+        const length = fs.readSync(fd, buffer, 0, Math.min(buffer.length, stat.size - position), position);
+        if (length <= 0) throw new Error('Unexpected end of video during transfer');
+        const base64 = buffer.subarray(0, length).toString('base64');
+        await this.connection.evaluate(`window.__CODEX_LIVEWALL__.receivePush(${JSON.stringify(id)},${JSON.stringify(base64)})`, { timeoutMs: 20000 });
+        position += length;
+        if (Number(this.configStore.value.deliveryPaceMs) > 0) await sleep(Number(this.configStore.value.deliveryPaceMs));
+      }
+      await this.connection.evaluate(`window.__CODEX_LIVEWALL__.receiveFinish(${JSON.stringify(id)})`);
+      this.delivered.set(id, { bytes: stat.size, ms: Date.now() - started });
+      this.log(`buffered ${id} '${item.title}' ${(stat.size / 1048576).toFixed(1)} MiB in ${Date.now() - started} ms`);
+    } finally { fs.closeSync(fd); }
+  }
+
+  async evictExcept(keep, runtime) {
+    const wanted = new Set(keep.filter(Boolean));
+    for (const id of runtime.cacheIds) if (!wanted.has(id)) {
+      await this.connection.evaluate(`window.__CODEX_LIVEWALL__.discard(${JSON.stringify(id)})`);
+      this.delivered.delete(id);
+    }
+  }
+
+  async tick() {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      const config = this.configStore.reload();
+      this.scanLibrary();
+      if (this.connection && this.connection.port !== config.cdpPort) this.dropConnection(`switching CDP port to ${config.cdpPort}`);
+      if (!this.connection || this.connection.closed) {
+        if (!(await this.connect())) return;
+      }
+      let runtime;
+      try { runtime = await this.readRuntime(); }
+      catch (error) { this.dropConnection(String(error?.message || error)); return; }
+
+      await this.connection.evaluate(`window.__CODEX_LIVEWALL__.configure(${JSON.stringify(this.runtimeConfig(config))})`);
+      if (!config.enabled) {
+        if (!runtime.paused && runtime.activeId) await this.connection.evaluate(`window.__CODEX_LIVEWALL__.pause()`);
+        return;
+      }
+      if (runtime.paused && runtime.activeId) await this.connection.evaluate(`window.__CODEX_LIVEWALL__.resume()`);
+
+      if (!runtime.activeId) {
+        let desired = this.state.currentId;
+        if (!desired || !this.candidates(config).some((item) => item.id === desired)) desired = this.chooseNext(config, null) || this.candidates(config)[0]?.id;
+        if (!desired) { this.connectionError = 'No playable Video wallpapers found in local Wallpaper Engine Workshop libraries'; return; }
+        try {
+          await this.deliver(desired);
+          runtime = await this.connection.evaluate(`window.__CODEX_LIVEWALL__.play(${JSON.stringify(desired)},{durationMs:0,reason:'initial'})`, { timeoutMs: 30000 });
+          this.recordSwitch(desired, 'initial', runtime.measuredFps || null);
+        } catch (error) {
+          this.markFailed(desired, String(error?.message || error));
+          if (this.state.currentId === desired) this.state.currentId = null;
+          this.saveState();
+        }
+        return;
+      }
+      if (runtime.activeId !== this.state.currentId) {
+        this.state.currentId = runtime.activeId;
+        if (!this.state.lastSwitchAt) this.state.lastSwitchAt = Date.now();
+        this.saveState();
+      }
+      if (runtime.transitioning || runtime.loopScheduled) return;
+
+      let planned = this.state.plannedNextId;
+      if (!planned || planned === runtime.activeId || !this.candidates(config).some((item) => item.id === planned)) {
+        planned = null;
+        if (this.state.plannedNextId) { this.state.plannedNextId = null; this.saveState(); }
+      }
+      const due = this.state.requestNext || this.state.requestPlayId || !this.state.lastSwitchAt || Date.now() - this.state.lastSwitchAt >= config.rotationSeconds * 1000;
+      let desired = this.state.requestPlayId || (this.state.requestNext ? this.chooseNext(config, runtime.activeId) : null);
+      if (!desired && due) desired = planned || this.chooseNext(config, runtime.activeId);
+      if (due && !desired) {
+        this.state.requestNext = false;
+        this.state.requestPlayId = null;
+        this.state.lastSwitchAt = Date.now();
+        this.saveState();
+        return;
+      }
+      if (desired && desired === runtime.activeId && this.state.requestPlayId) {
+        runtime = await this.connection.evaluate(`window.__CODEX_LIVEWALL__.play(${JSON.stringify(desired)},{durationMs:${config.crossfadeMs},reason:'replay'})`, { timeoutMs: 30000 });
+        this.recordSwitch(desired, 'replay', runtime.measuredFps || null);
+        return;
+      }
+      if (desired && desired !== runtime.activeId) {
+        try {
+          await this.deliver(desired);
+          const reason = this.state.requestPlayId ? 'manual' : this.state.requestNext ? 'next' : 'rotation';
+          runtime = await this.connection.evaluate(`window.__CODEX_LIVEWALL__.transition(${JSON.stringify(desired)},{durationMs:${config.crossfadeMs},reason:${JSON.stringify(reason)}})`, { timeoutMs: 30000 });
+          this.recordSwitch(desired, reason, runtime.measuredFps || null);
+          await this.evictExcept([desired], runtime);
+          return;
+        } catch (error) {
+          this.state.requestNext = false;
+          this.state.requestPlayId = null;
+          this.markFailed(desired, String(error?.message || error));
+          this.saveState();
+          return;
+        }
+      }
+
+      const next = planned || this.chooseNext(config, runtime.activeId);
+      if (next && this.state.plannedNextId !== next) { this.state.plannedNextId = next; this.saveState(); }
+      if (next && this.getItem(next)?.megabytes <= Number(config.prefetchMaxMB) && !this.delivered.has(next) && !runtime.cacheIds.includes(next)) {
+        try { await this.deliver(next); }
+        catch (error) { this.markFailed(next, String(error?.message || error)); }
+      }
+    } catch (error) {
+      if (this.connection?.closed) this.dropConnection(String(error?.message || error));
+      else this.log(`tick error: ${String(error?.message || error)}`);
+    } finally {
+      this.lastTickAt = new Date().toISOString();
+      this.ticking = false;
+    }
+  }
+
+  recordSwitch(id, reason, fps) {
+    const item = this.getItem(id);
+    const now = Date.now();
+    const entry = { id, title: item?.title || id, reason, at: new Date(now).toISOString(), fps };
+    this.state.currentId = id;
+    this.state.lastSwitchAt = now;
+    this.state.rotationCount = (this.state.rotationCount || 0) + 1;
+    this.state.requestNext = false;
+    this.state.requestPlayId = null;
+    this.state.plannedNextId = null;
+    this.state.history = [...(this.state.history || []), entry].slice(-50);
+    this.saveState();
+    this.log(`active -> ${id} '${item?.title || id}' reason=${reason}`);
+  }
+
+  async start() {
+    this.scanLibrary(true);
+    await this.tick();
+    this.timer = setInterval(() => { this.tick().catch(() => {}); }, 400);
+    this.log(`service started v${VERSION}, pid=${process.pid}, cdpPort=${this.configStore.value.cdpPort}`);
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    this.timer = null;
+    if (this.connection) {
+      try { this.connection.evaluate(`window.__CODEX_LIVEWALL__?.destroy?.()`); } catch {}
+      this.connection.close();
+    }
+    this.connection = null;
+    this.runtimeInjected = false;
+    this.log('service stopped');
+    const hook = this.shutdownHook;
+    this.shutdownHook = null;
+    hook?.();
+  }
+
+  async action(action, payload = {}) {
+    const config = this.configStore.value;
+    if (action === 'next') {
+      if (!config.enabled) throw new Error('Playback is disabled; resume first');
+      this.state.requestNext = true; this.saveState(); await this.tick(); return this.status();
+    }
+    if (action === 'play') {
+      const id = String(payload.id || '');
+      const item = this.getItem(id);
+      if (!item?.playable) throw new Error('Wallpaper is missing or exceeds the configured video size limit');
+      if (!config.enabled) this.configStore.update({ ...config, enabled: true });
+      this.state.requestPlayId = id; this.saveState(); await this.tick(); return this.status();
+    }
+    if (action === 'pause') { this.configStore.update({ ...config, enabled: false }); await this.tick(); return this.status(); }
+    if (action === 'resume') { this.configStore.update({ ...config, enabled: true }); await this.tick(); return this.status(); }
+    if (action === 'scan') { this.scanLibrary(true); await this.tick(); return this.status(); }
+    throw new Error(`Unknown action: ${action}`);
+  }
+
+  status() {
+    const config = this.configStore.value;
+    const runtime = this.lastRuntime;
+    const nextId = config.enabled ? this.chooseNext(config, runtime?.activeId || this.state.currentId) : null;
+    return {
+      app: 'codex-livewall', version: VERSION, pid: process.pid, startedAt: this.startedAt, tickAt: this.lastTickAt,
+      connection: this.connectionState, connectionError: this.connectionError, cdpPort: config.cdpPort,
+      config, state: this.state, runtime, nextId,
+      nextRotationAt: this.state.lastSwitchAt && config.enabled ? new Date(this.state.lastSwitchAt + config.rotationSeconds * 1000).toISOString() : null,
+      library: {
+        scannedAt: this.library.scannedAt, roots: this.library.roots, types: this.library.types, scanError: this.scanError,
+        items: this.library.items.map((item) => ({
+          id: item.id, title: item.title, megabytes: item.megabytes, extension: item.extension,
+          playable: item.playable, preview: item.previewPath ? `/api/preview/${item.id}?v=${Math.round(item.mtimeMs)}` : null,
+          selected: config.playlist.length ? config.playlist.includes(item.id) : true,
+          cached: Boolean(runtime?.cacheIds?.includes(item.id)),
+        })),
+      },
+    };
+  }
+}

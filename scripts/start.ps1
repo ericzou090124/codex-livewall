@@ -1,0 +1,33 @@
+param([switch]$Open)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$node = (Get-Command node.exe -ErrorAction Stop).Source
+$version = (& $node --version).TrimStart('v').Split('.')
+if ([int]$version[0] -lt 22) { throw "Node.js 22+ is required; found $(& $node --version)." }
+$homeDir = if ($env:CODEX_LIVEWALL_HOME) { $env:CODEX_LIVEWALL_HOME } else { Join-Path $env:LOCALAPPDATA 'CodexLiveWall' }
+$lockFile = Join-Path $homeDir 'service.lock'
+$running = $false
+if (Test-Path -LiteralPath $lockFile) {
+  try {
+    $lock = Get-Content -LiteralPath $lockFile -Raw | ConvertFrom-Json
+    $process = Get-Process -Id ([int]$lock.pid) -ErrorAction SilentlyContinue
+    $running = $null -ne $process
+    if ($running -and $Open) { Start-Process "http://127.0.0.1:$($lock.controlPort)/" }
+  } catch { $running = $false }
+}
+if (-not $running) {
+  $arguments = '"' + (Join-Path $root 'src\main.mjs') + '"'
+  if ($Open) { $arguments += ' --open' }
+  Start-Process -FilePath $node -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden | Out-Null
+  Start-Sleep -Milliseconds 1800
+  try {
+    $newLock = Get-Content -LiteralPath $lockFile -Raw | ConvertFrom-Json
+    $health = Invoke-RestMethod -Uri "http://127.0.0.1:$($newLock.controlPort)/api/status" -TimeoutSec 2
+    Write-Output "Codex LiveWall background service started on port $($newLock.controlPort) (pid $($health.pid))."
+  } catch { throw 'The background service did not become ready. Run src/main.mjs from a terminal to inspect the error.' }
+} elseif (-not $Open) { Write-Output 'Codex LiveWall is already running.' }
+$configPath = Join-Path $homeDir 'config.json'
+$cdpPort = if (Test-Path -LiteralPath $configPath) { [int](Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json).cdpPort } else { 9337 }
+try { $null = Invoke-RestMethod -Uri "http://127.0.0.1:$cdpPort/json/version" -TimeoutSec 1 } catch {
+  try { & (Join-Path $PSScriptRoot 'start-codex.ps1') -Port $cdpPort } catch { Write-Warning $_.Exception.Message }
+}

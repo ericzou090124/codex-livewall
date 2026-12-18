@@ -1,0 +1,12 @@
+{
+  "name": "codex-livewall",
+  "version": "0.1.0",
+  "description": "Native high-framerate video wallpapers for the official Codex desktop app on Windows, with seamless motion-preserving transitions and Wallpaper Engine Workshop discovery.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/main.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "license": "MIT"
+}
