@@ -97,7 +97,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1
 - `random` 随机并避开当前项；`sequential` 按列表顺序循环。
 - 关闭“自定义列表”时自动纳入所有现有及以后新增的视频；开启后按勾选列表播放。
 - 过渡时长 `250–5000 ms`，循环淡化 `0.4–4 s`。
-- Native Glass 背景压暗程度可调；默认 42%，使磨砂下的动态画面保持明显，同时维护文字对比度。
+- Native Glass 背景压暗程度可调；默认 24%。主聊天区不再叠加整块模糊，输入框仅保留约 3px 的低强度磨砂，让后面的动态画面轮廓和颜色明显可见；设置页保留较强的磨砂以保证表单清晰。
 
 配置位置：`%LOCALAPPDATA%\CodexLiveWall\config.json`。轮换历史和状态在同一目录的 `state.json`，日志为 `livewall.log`。
 

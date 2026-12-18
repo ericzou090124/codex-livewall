@@ -13,7 +13,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   loopCrossfadeSeconds: 1.2,
   fit: 'cover',
   overlayOpacity: 0.24,
-  glassScrim: 0.42,
+  glassScrim: 0.24,
   maxVideoMB: 512,
   prefetchMaxMB: 128,
   deliveryPaceMs: 5,
