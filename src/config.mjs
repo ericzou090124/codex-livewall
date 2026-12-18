@@ -15,7 +15,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   overlayOpacity: 0.24,
   glassScrim: 0.24,
   maxVideoMB: 512,
-  prefetchMaxMB: 128,
+  prefetchMaxMB: 512,
+  warmAllVideos: true,
+  cacheBudgetMB: 2048,
   deliveryPaceMs: 5,
   scanSeconds: 12,
   appearance: 'livewall',
@@ -24,7 +26,7 @@ export const DEFAULT_CONFIG = Object.freeze({
 const NUMERIC_RANGES = {
   cdpPort: [1024, 65535], controlPort: [1024, 65535], rotationSeconds: [5, 86400],
   crossfadeMs: [250, 5000], loopCrossfadeSeconds: [0.4, 4], overlayOpacity: [0.05, 0.65], glassScrim: [0.2, 1],
-  maxVideoMB: [32, 1024], prefetchMaxMB: [16, 1024], deliveryPaceMs: [0, 30], scanSeconds: [3, 300],
+  maxVideoMB: [32, 1024], prefetchMaxMB: [16, 1024], cacheBudgetMB: [256, 8192], deliveryPaceMs: [0, 30], scanSeconds: [3, 300],
 };
 
 export function normalizeConfig(input = {}, base = DEFAULT_CONFIG) {
@@ -34,6 +36,7 @@ export function normalizeConfig(input = {}, base = DEFAULT_CONFIG) {
   }
   value.schemaVersion = 1;
   value.enabled = value.enabled !== false;
+  value.warmAllVideos = value.warmAllVideos !== false;
   for (const [key, [min, max]] of Object.entries(NUMERIC_RANGES)) {
     const number = Number(value[key]);
     if (!Number.isFinite(number)) throw new TypeError(`${key} must be a number`);

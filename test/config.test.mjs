@@ -11,6 +11,8 @@ test('defaults target five minute random rotation and safe bounded playback', ()
   assert.equal(DEFAULT_CONFIG.cdpPort, 9337);
   assert.equal(DEFAULT_CONFIG.appearance, 'livewall');
   assert.equal(DEFAULT_CONFIG.glassScrim, 0.24);
+  assert.equal(DEFAULT_CONFIG.warmAllVideos, true);
+  assert.equal(DEFAULT_CONFIG.cacheBudgetMB, 2048);
   assert.deepEqual(DEFAULT_CONFIG.playlist, []);
 });
 

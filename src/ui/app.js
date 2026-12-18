@@ -105,7 +105,7 @@ function render() {
   renderControls(); renderLibrary();
   $('#sysConn').textContent = connected ? `已连接 :${status.cdpPort}` : status.connection === 'connecting' ? '连接中' : '等待连接';
   $('#sysMode').textContent = runtime?.mode === 'livewall' ? 'LiveWall 原生玻璃' : runtime?.mode === 'standalone' ? '独立覆盖' : '—';
-  $('#sysCache').textContent = runtime?.cacheIds?.length ? `${runtime.cacheIds.length} 个 Blob 已就绪` : '—';
+  $('#sysCache').textContent = status.warm ? `${status.warm.cached} / ${status.warm.total} 已缓冲 · ${(status.warm.bytes / 1048576).toFixed(0)} MB` : '—';
   $('#sysNext').textContent = config.enabled ? formatTime(status.nextRotationAt) : '已暂停';
   $('#sysCount').textContent = status.state.rotationCount || 0;
   $('#sysControl').textContent = `127.0.0.1:${config.controlPort}`;

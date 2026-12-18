@@ -278,7 +278,7 @@ export class LiveWallService {
           const reason = this.state.requestPlayId ? 'manual' : this.state.requestNext ? 'next' : 'rotation';
           runtime = await this.connection.evaluate(`window.__CODEX_LIVEWALL__.transition(${JSON.stringify(desired)},{durationMs:${config.crossfadeMs},reason:${JSON.stringify(reason)}})`, { timeoutMs: 30000 });
           this.recordSwitch(desired, reason, runtime.measuredFps || null);
-          await this.evictExcept([desired], runtime);
+          if (!config.warmAllVideos) await this.evictExcept([desired], runtime);
           return;
         } catch (error) {
           this.state.requestNext = false;
@@ -291,9 +291,27 @@ export class LiveWallService {
 
       const next = planned || this.chooseNext(config, runtime.activeId);
       if (next && this.state.plannedNextId !== next) { this.state.plannedNextId = next; this.saveState(); }
-      if (next && this.getItem(next)?.megabytes <= Number(config.prefetchMaxMB) && !this.delivered.has(next) && !runtime.cacheIds.includes(next)) {
+      const cached = new Set(runtime.cacheIds || []);
+      const nextNeedsWarm = next && !cached.has(next) && !this.delivered.has(next)
+        && (config.warmAllVideos || this.getItem(next)?.megabytes <= Number(config.prefetchMaxMB));
+      if (nextNeedsWarm) {
         try { await this.deliver(next); }
         catch (error) { this.markFailed(next, String(error?.message || error)); }
+        return;
+      }
+      if (config.warmAllVideos) {
+        let cachedBytes = 0;
+        for (const id of cached) cachedBytes += Number(this.delivered.get(id)?.bytes) || this.getItem(id)?.bytes || 0;
+        const budget = Number(config.cacheBudgetMB) * 1048576;
+        const extras = this.candidates(config)
+          .filter((item) => item.id !== runtime.activeId && item.id !== next && !cached.has(item.id) && !this.delivered.has(item.id))
+          .sort((a, b) => a.bytes - b.bytes);
+        for (const item of extras) {
+          if (cachedBytes + item.bytes > budget) continue;
+          try { await this.deliver(item.id); }
+          catch (error) { this.markFailed(item.id, String(error?.message || error)); }
+          break;
+        }
       }
     } catch (error) {
       if (this.connection?.closed) this.dropConnection(String(error?.message || error));
@@ -363,11 +381,21 @@ export class LiveWallService {
   status() {
     const config = this.configStore.value;
     const runtime = this.lastRuntime;
-    const nextId = config.enabled ? this.chooseNext(config, runtime?.activeId || this.state.currentId) : null;
+    const planned = this.state.plannedNextId && this.candidates(config).some((item) => item.id === this.state.plannedNextId) ? this.state.plannedNextId : null;
+    const nextId = config.enabled ? planned || this.chooseNext(config, runtime?.activeId || this.state.currentId) : null;
+    const playable = this.library.items.filter((item) => item.playable);
+    const cacheIds = runtime?.cacheIds || [];
+    const cacheBytes = cacheIds.reduce((sum, id) => sum + (Number(this.delivered.get(id)?.bytes) || this.getItem(id)?.bytes || 0), 0);
     return {
       app: 'codex-livewall', version: VERSION, pid: process.pid, startedAt: this.startedAt, tickAt: this.lastTickAt,
       connection: this.connectionState, connectionError: this.connectionError, cdpPort: config.cdpPort,
       config, state: this.state, runtime, nextId,
+      warm: {
+        cached: playable.filter((item) => cacheIds.includes(item.id)).length,
+        total: playable.length,
+        bytes: cacheBytes,
+        budgetBytes: Number(config.cacheBudgetMB) * 1048576,
+      },
       nextRotationAt: this.state.lastSwitchAt && config.enabled ? new Date(this.state.lastSwitchAt + config.rotationSeconds * 1000).toISOString() : null,
       library: {
         scannedAt: this.library.scannedAt, roots: this.library.roots, types: this.library.types, scanError: this.scanError,
