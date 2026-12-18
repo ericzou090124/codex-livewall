@@ -104,7 +104,7 @@ function render() {
   $('#nextBtn').disabled = !connected || !config.enabled || busy || status.library.items.filter((item) => item.playable).length < 2;
   renderControls(); renderLibrary();
   $('#sysConn').textContent = connected ? `已连接 :${status.cdpPort}` : status.connection === 'connecting' ? '连接中' : '等待连接';
-  $('#sysMode').textContent = runtime?.mode === 'glass' ? '玻璃透出' : runtime?.mode === 'standalone' ? '独立覆盖' : '—';
+  $('#sysMode').textContent = runtime?.mode === 'livewall' ? 'LiveWall 原生玻璃' : runtime?.mode === 'standalone' ? '独立覆盖' : '—';
   $('#sysCache').textContent = runtime?.cacheIds?.length ? `${runtime.cacheIds.length} 个 Blob 已就绪` : '—';
   $('#sysNext').textContent = config.enabled ? formatTime(status.nextRotationAt) : '已暂停';
   $('#sysCount').textContent = status.state.rotationCount || 0;

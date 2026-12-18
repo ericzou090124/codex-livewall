@@ -1,11 +1,18 @@
 /** Browser-side runtime. This function is serialized and injected through CDP. */
 export function installCodexLiveWall(initialConfig) {
   const KEY = '__CODEX_LIVEWALL__';
-  const VERSION = '0.1.0';
+  const VERSION = '0.2.0';
   window[KEY]?.destroy?.();
 
   let config = { ...initialConfig };
   const root = document.documentElement;
+  const suppressedSkin = new Map();
+  function suppressOtherSkin() {
+    const value = root.getAttribute('data-dream-skin');
+    if (value && value !== 'disabled-by-livewall' && !suppressedSkin.has('data-dream-skin')) suppressedSkin.set('data-dream-skin', value);
+    if (value && value !== 'disabled-by-livewall') root.setAttribute('data-dream-skin', 'disabled-by-livewall');
+  }
+  suppressOtherSkin();
   const stage = document.createElement('div');
   stage.id = 'codex-livewall-stage';
   stage.setAttribute('aria-hidden', 'true');
@@ -14,11 +21,36 @@ export function installCodexLiveWall(initialConfig) {
   style.textContent = `
     #codex-livewall-stage{position:fixed!important;inset:0!important;pointer-events:none!important;user-select:none!important;overflow:hidden!important;contain:strict!important;background:transparent!important;transform:translateZ(0)}
     #root{position:relative!important;z-index:0!important;isolation:isolate!important}
-    #codex-livewall-stage.clw-glass{z-index:-1!important;opacity:1!important;background:#090b10!important}
-    #codex-livewall-stage.clw-glass::after{content:""!important;position:absolute!important;inset:0!important;z-index:5!important;pointer-events:none!important;opacity:var(--clw-glass-scrim,.82)!important;background:linear-gradient(90deg,rgba(7,10,16,.80) 0%,rgba(7,10,16,.62) 26%,rgba(7,10,16,.34) 58%,rgba(7,10,16,.56) 100%),linear-gradient(0deg,rgba(7,10,16,.80) 0%,rgba(7,10,16,.34) 34%,rgba(7,10,16,.12) 58%,rgba(7,10,16,.42) 100%)!important}
+    #codex-livewall-stage.clw-livewall{z-index:-1!important;opacity:1!important;background:#080c13!important}
+    #codex-livewall-stage.clw-livewall::after{content:""!important;position:absolute!important;inset:0!important;z-index:5!important;pointer-events:none!important;opacity:var(--clw-glass-scrim,.42)!important;background:linear-gradient(90deg,rgba(5,9,16,.82) 0%,rgba(5,9,16,.58) 28%,rgba(5,9,16,.28) 58%,rgba(5,9,16,.50) 100%),linear-gradient(0deg,rgba(5,9,16,.78) 0%,rgba(5,9,16,.28) 36%,rgba(5,9,16,.08) 60%,rgba(5,9,16,.36) 100%)!important}
     #codex-livewall-stage.clw-standalone{z-index:2147479000!important;opacity:var(--clw-overlay-opacity,.24)!important;background:transparent!important}
-    #codex-livewall-stage video.clw-video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;display:block!important;pointer-events:none!important;user-select:none!important;background:#090b10!important;border:0!important;outline:0!important;will-change:opacity}
-    html[data-codex-livewall="glass"]{--dream-skin-art:none!important}
+    #codex-livewall-stage video.clw-video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;display:block!important;pointer-events:none!important;user-select:none!important;background:#080c13!important;border:0!important;outline:0!important;will-change:opacity}
+
+    /* Codex LiveWall native glass surfaces. Written against the rendered Codex geometry; no Dream Skin rules are loaded. */
+    html[data-codex-livewall="livewall"]{color-scheme:dark!important;--clw-panel:rgba(9,15,25,.72);--clw-line:rgba(175,210,255,.12);--clw-highlight:rgba(190,225,255,.09)}
+    html[data-codex-livewall="livewall"],html[data-codex-livewall="livewall"] body{background:transparent!important;background-color:transparent!important;background-image:none!important}
+    html[data-codex-livewall="livewall"] #root div[class*="shell-debug-panel-margins"]{background:transparent!important;background-image:none!important}
+    html[data-codex-livewall="livewall"] #root div.pointer-events-none.absolute[class*="bg-surface"]{background:transparent!important}
+    html[data-codex-livewall="livewall"] #root div[class*="bg-surface"]{background:linear-gradient(180deg,rgba(9,15,25,.48),rgba(8,14,24,.36))!important;backdrop-filter:blur(12px) saturate(1.16)!important;-webkit-backdrop-filter:blur(12px) saturate(1.16)!important}
+    html[data-codex-livewall="livewall"] #app-shell-sidebar{background:linear-gradient(180deg,rgba(7,12,21,.58) 0%,rgba(8,14,24,.42) 55%,rgba(7,12,20,.54) 100%)!important;backdrop-filter:blur(12px) saturate(1.22)!important;-webkit-backdrop-filter:blur(12px) saturate(1.22)!important;border-right:1px solid var(--clw-line)!important;box-shadow:12px 0 32px rgba(0,0,0,.18)!important}
+    html[data-codex-livewall="livewall"] main{background:linear-gradient(180deg,rgba(8,14,24,.36) 0%,rgba(8,14,24,.24) 52%,rgba(7,13,22,.32) 100%)!important;backdrop-filter:blur(9px) saturate(1.20)!important;-webkit-backdrop-filter:blur(9px) saturate(1.20)!important;border-left:1px solid rgba(185,218,255,.10)!important;border-top:1px solid rgba(185,218,255,.07)!important;box-shadow:0 18px 60px rgba(0,0,0,.22)!important}
+    html[data-codex-livewall="livewall"] main>div.pointer-events-none.absolute{background-image:linear-gradient(180deg,rgba(8,14,24,.96),rgba(8,14,24,.86) 22%,rgba(8,14,24,.42) 62%,rgba(8,14,24,0))!important}
+    html[data-codex-livewall="livewall"] main [class*="bg-user-message"]{background:linear-gradient(135deg,rgba(28,42,63,.56),rgba(15,24,39,.46))!important;border:1px solid rgba(173,211,255,.15)!important;box-shadow:0 8px 24px rgba(0,0,0,.16),inset 0 1px rgba(255,255,255,.04)!important}
+    html[data-codex-livewall="livewall"] main div[class*="ActionBar-"],html[data-codex-livewall="livewall"] main div.relative[class*="Root-"]{background-color:rgba(10,17,28,.46)!important;background-image:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.012))!important;border-color:rgba(181,214,255,.12)!important;box-shadow:0 8px 24px rgba(0,0,0,.15)!important}
+    html[data-codex-livewall="livewall"] main [class*="frame-"]{background:rgba(9,16,27,.45)!important;border-color:rgba(181,214,255,.13)!important}
+    html[data-codex-livewall="livewall"] main [class*="ComposerLayoutRoot"]{background:linear-gradient(155deg,rgba(18,29,46,.72),rgba(8,14,24,.60))!important;border:1px solid rgba(196,221,255,.17)!important;box-shadow:0 18px 48px rgba(0,0,0,.30),inset 0 1px rgba(255,255,255,.065)!important;backdrop-filter:blur(16px) saturate(1.24)!important;-webkit-backdrop-filter:blur(16px) saturate(1.24)!important}
+    html[data-codex-livewall="livewall"] main [class*="ComposerLayoutRoot"] [class*="ActionBar-"],html[data-codex-livewall="livewall"] main [class*="ComposerLayoutRoot"] [class*="Root-"]{background:transparent!important;box-shadow:none!important}
+    html[data-codex-livewall="livewall"] [role="dialog"],html[data-codex-livewall="livewall"] [role="menu"],html[data-codex-livewall="livewall"] [role="listbox"]{background-color:rgba(11,18,30,.94)!important;border-color:rgba(181,214,255,.15)!important;backdrop-filter:blur(24px) saturate(1.1)!important;-webkit-backdrop-filter:blur(24px) saturate(1.1)!important}
+
+    /* Settings is a full-window surface outside <main>. Frost its single inner surface and keep adjacent wrappers clear. */
+    html[data-codex-livewall="livewall"] #root div:has(> [data-settings-panel="true"]){background:transparent!important;background-color:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;box-shadow:none!important}
+    html[data-codex-livewall="livewall"] #root [data-settings-panel="true"]{background:transparent!important;background-color:transparent!important}
+    html[data-codex-livewall="livewall"] #root [data-settings-panel="true"] [class~="electron:bg-surface"]{background:radial-gradient(115% 70% at 82% 0%,rgba(146,202,255,.09),transparent 58%),linear-gradient(180deg,rgba(9,17,30,.18) 0%,rgba(9,17,30,.075) 46%,rgba(7,14,26,.15) 100%)!important;background-color:transparent!important;backdrop-filter:blur(22px) saturate(1.26) brightness(1.24)!important;-webkit-backdrop-filter:blur(22px) saturate(1.26) brightness(1.24)!important;border-left:1px solid rgba(185,218,255,.12)!important;border-top:1px solid rgba(185,218,255,.07)!important;box-shadow:0 18px 60px rgba(0,0,0,.18),inset 0 1px rgba(255,255,255,.055)!important}
+    /* Native rows are transparent in full-page mode; do not stack another dark slab on the frosted pane. */
+    html[data-codex-livewall="livewall"] #root [data-settings-panel="true"] [class~="rounded-2xl"][class~="border"][class~="[--settings-surface-background:initial]"]{background:transparent!important;background-color:transparent!important;box-shadow:none!important}
+    /* Cards and controls that need their own surface use lighter glass instead of opaque native fills. */
+    html[data-codex-livewall="livewall"] #root [data-settings-panel="true"] :is([class~="bg-surface"],[class~="bg-surface-secondary"],[class~="bg-surface-tertiary"],[class~="bg-surface-elevated"],[class~="bg-surface-elevated-secondary"]):not(button):not([role="button"]):not([role="switch"]):not([role="combobox"]){background:linear-gradient(180deg,rgba(44,74,110,.24) 0%,rgba(13,25,44,.16) 100%)!important;background-color:transparent!important;border-color:rgba(190,225,255,.14)!important;box-shadow:inset 0 1px rgba(255,255,255,.065),0 8px 24px rgba(0,0,0,.10)!important;backdrop-filter:blur(14px) saturate(1.10) brightness(1.04)!important;-webkit-backdrop-filter:blur(14px) saturate(1.10) brightness(1.04)!important}
+    html[data-codex-livewall="livewall"] #root [data-settings-panel="true"] [class~="bg-page-search"]{background:rgba(8,16,28,.34)!important;background-color:rgba(8,16,28,.34)!important;border-color:rgba(181,214,255,.13)!important;box-shadow:inset 0 1px rgba(255,255,255,.035)!important;backdrop-filter:blur(14px) saturate(1.08)!important;-webkit-backdrop-filter:blur(14px) saturate(1.08)!important}
   `;
   document.head.appendChild(style);
   document.getElementById('root')?.prepend(stage) || root.appendChild(stage);
@@ -40,18 +72,17 @@ export function installCodexLiveWall(initialConfig) {
   let observer = null;
 
   function mode() {
-    if (config.appearance === 'glass') return 'glass';
     if (config.appearance === 'standalone') return 'standalone';
-    return root.hasAttribute('data-dream-skin') ? 'glass' : 'standalone';
+    return 'livewall';
   }
 
   function applyMode() {
     const current = mode();
-    stage.classList.toggle('clw-glass', current === 'glass');
+    stage.classList.toggle('clw-livewall', current === 'livewall');
     stage.classList.toggle('clw-standalone', current === 'standalone');
     stage.style.setProperty('--clw-overlay-opacity', String(config.overlayOpacity));
-    stage.style.setProperty('--clw-glass-scrim', String(config.glassScrim ?? 0.82));
-    if (current === 'glass') root.setAttribute('data-codex-livewall', 'glass');
+    stage.style.setProperty('--clw-glass-scrim', String(config.glassScrim ?? 0.42));
+    if (current === 'livewall') root.setAttribute('data-codex-livewall', 'livewall');
     else root.removeAttribute('data-codex-livewall');
     for (const video of videos) video.style.objectFit = config.fit === 'contain' ? 'contain' : 'cover';
   }
@@ -311,11 +342,13 @@ export function installCodexLiveWall(initialConfig) {
       for (const video of [...videos]) retire(video);
       for (const entry of cache.values()) URL.revokeObjectURL(entry.url);
       cache.clear(); uploads.clear();
-      stage.remove(); style.remove(); root.removeAttribute('data-codex-livewall'); delete window[KEY];
+      stage.remove(); style.remove(); root.removeAttribute('data-codex-livewall');
+      for (const [name, value] of suppressedSkin) { if (value === null) root.removeAttribute(name); else root.setAttribute(name, value); }
+      suppressedSkin.clear(); delete window[KEY];
     },
   };
 
-  observer = new MutationObserver(applyMode);
+  observer = new MutationObserver(() => { suppressOtherSkin(); applyMode(); });
   observer.observe(root, { attributes: true, attributeFilter: ['data-dream-skin'] });
   document.addEventListener('visibilitychange', () => {
     if (!active?.video) return;

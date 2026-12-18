@@ -1,7 +1,8 @@
 param([switch]$Open)
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
-$node = (Get-Command node.exe -ErrorAction Stop).Source
+$root = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+$bundledNode = Join-Path $root 'runtime\node.exe'
+$node = if (Test-Path -LiteralPath $bundledNode -PathType Leaf) { $bundledNode } else { (Get-Command node.exe -ErrorAction Stop).Source }
 $version = (& $node --version).TrimStart('v').Split('.')
 if ([int]$version[0] -lt 22) { throw "Node.js 22+ is required; found $(& $node --version)." }
 $homeDir = if ($env:CODEX_LIVEWALL_HOME) { $env:CODEX_LIVEWALL_HOME } else { Join-Path $env:LOCALAPPDATA 'CodexLiveWall' }

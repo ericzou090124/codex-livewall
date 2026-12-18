@@ -9,6 +9,8 @@ test('defaults target five minute random rotation and safe bounded playback', ()
   assert.equal(DEFAULT_CONFIG.rotationSeconds, 300);
   assert.equal(DEFAULT_CONFIG.order, 'random');
   assert.equal(DEFAULT_CONFIG.cdpPort, 9337);
+  assert.equal(DEFAULT_CONFIG.appearance, 'livewall');
+  assert.equal(DEFAULT_CONFIG.glassScrim, 0.42);
   assert.deepEqual(DEFAULT_CONFIG.playlist, []);
 });
 
@@ -19,6 +21,8 @@ test('normalizer validates enum values, de-duplicates playlist and clamps ranges
   assert.equal(value.order, 'sequential');
   assert.deepEqual(value.playlist, ['123', '456']);
   assert.equal(value.glassScrim, 1);
+  assert.equal(normalizeConfig({ appearance: 'glass' }).appearance, 'livewall');
+  assert.equal(normalizeConfig({ appearance: 'auto' }).appearance, 'livewall');
   assert.throws(() => normalizeConfig({ order: 'shuffle' }), /random or sequential/);
 });
 

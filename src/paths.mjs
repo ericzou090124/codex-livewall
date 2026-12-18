@@ -2,7 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const APP_NAME = 'Codex LiveWall';
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 export function appDataRoot() {
   return process.env.CODEX_LIVEWALL_HOME || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'CodexLiveWall');

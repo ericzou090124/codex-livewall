@@ -13,12 +13,12 @@ export const DEFAULT_CONFIG = Object.freeze({
   loopCrossfadeSeconds: 1.2,
   fit: 'cover',
   overlayOpacity: 0.24,
-  glassScrim: 0.82,
+  glassScrim: 0.42,
   maxVideoMB: 512,
   prefetchMaxMB: 128,
   deliveryPaceMs: 5,
   scanSeconds: 12,
-  appearance: 'auto',
+  appearance: 'livewall',
 });
 
 const NUMERIC_RANGES = {
@@ -41,7 +41,8 @@ export function normalizeConfig(input = {}, base = DEFAULT_CONFIG) {
   }
   if (!['random', 'sequential'].includes(value.order)) throw new TypeError('order must be random or sequential');
   if (!['cover', 'contain'].includes(value.fit)) throw new TypeError('fit must be cover or contain');
-  if (!['auto', 'glass', 'standalone'].includes(value.appearance)) throw new TypeError('appearance must be auto, glass or standalone');
+  if (['auto', 'glass'].includes(value.appearance)) value.appearance = 'livewall';
+  if (!['livewall', 'standalone'].includes(value.appearance)) throw new TypeError('appearance must be livewall or standalone');
   if (!Array.isArray(value.playlist)) throw new TypeError('playlist must be an array');
   value.playlist = [...new Set(value.playlist.map(String).filter((id) => /^\d+$/.test(id)))];
   return value;

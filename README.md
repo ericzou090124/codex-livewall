@@ -2,7 +2,7 @@
 
 原生高帧率视频壁纸引擎，为 Windows 版 Codex Desktop 提供动态背景。它直接播放 Wallpaper Engine 工坊中的原始视频，不转成 GIF，不重编码成低帧率 WebP，也不修改官方 Codex 安装包。
 
-> 当前版本 `0.1.0` 聚焦 Video。Scene / Web 的原生渲染路线会复用同一套调度与过渡层，但尚未在本版本启用。
+> 当前版本 `0.2.0` 聚焦 Video，并首次提供完全自包含的 **LiveWall Native Glass** 界面底座。Scene / Web 的原生渲染路线会复用同一套调度与过渡层，但尚未在本版本启用。
 
 ## 它解决什么
 
@@ -16,6 +16,7 @@
 - **后台预取、前台不卡**：下一条小中型视频提前通过 CDP 送入渲染器；大视频按节流分块加载，不阻塞当前播放器。
 - **静默**：切换只改变背景，不弹出“正在切换”或“已切换”覆盖提示。
 - **可恢复**：停止服务会暂停播放器、撤销 Blob URL 并移除注入的层和样式。
+- **自包含原生玻璃**：`v0.2.0` 自带深色磨砂界面、可调背景压暗、文字对比度与恢复逻辑。运行时不加载其他换肤工具的 CSS，也不要求安装其他主题引擎。
 
 ## 工作方式
 
@@ -36,18 +37,23 @@ Codex Chromium Renderer
 
 播放器不使用 `file://` 或直接媒体 HTTP 地址。Chromium 会拒绝不可信页面中的媒体 URL；Blob 是渲染器自己创建的，因此无需关闭 Codex 的 URL 安全检查，也无需放宽 CSP。
 
-最佳视觉模式是 **glass**：当 Codex 已由 Dream Skin 激活玻璃主题底座时，LiveWall 接管 `--dream-skin-art`，把静态/WebP 背景替换成真实视频，并叠加一层可调的可读性遮蔽。未启用 Dream Skin 时自动进入 **standalone** 模式，以点击穿透的低透明度顶层渲染；它不依赖 Dream Skin 的 CSS，但文字对比度不如 glass 模式。
+默认视觉模式是 **livewall（LiveWall Native Glass）**。它把视频放在 Codex 原生界面之下的独立合成层，并用自己的玻璃规则处理侧栏、主内容区、消息卡片、输入框、设置页和弹窗。背景经磨砂模糊后仍保留动态色彩与运动，文字和交互控件保持清晰。
+
+如果检测到其他工具曾经注入的换肤标记，LiveWall 只在播放期间临时停用该标记，避免两套样式叠加；它不读取、不调用也不修改对方的脚本、文件或主题。停止 LiveWall 后会恢复原来的 DOM 标记。即便机器上从未安装任何其他换肤项目，Native Glass 仍可独立工作。
+
+`standalone` 仅作为诊断用点击穿透顶层模式，生产使用应选择默认的 `livewall`。
 
 ## 环境
 
 - Windows 10/11 x64
-- Node.js 22 或更高（使用内置 WebSocket，无 npm 运行时依赖）
+- Node.js 22 或更高；发布 ZIP 内置官方 Node 运行时，普通用户无需另装
 - 官方 Microsoft Store `OpenAI.Codex`
 - 一个只绑定 `127.0.0.1` 的 Codex 调试会话
 - 可选：Wallpaper Engine 与本地工坊视频
-- 推荐但非必需：已激活的 Dream Skin 玻璃主题；否则自动使用 standalone 叠加模式
 
 ## 开始使用
+
+普通用户直接下载 `dist/CodexLiveWall-0.2.0-win-x64.zip`，解压后双击 `Start.cmd` 即可。压缩包内置 Node.js `22.23.1`，不需要 npm、管理员权限或其他换肤工具。`Stop.cmd` 会停止播放并恢复界面。
 
 ```powershell
 git clone <your-repo-url> codex-livewall
@@ -65,7 +71,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start-codex.ps1 -RestartCodex
 powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -Open
 ```
 
-若已有工具（例如 Dream Skin，端口 `9335`）启动了受信任的回环会话，把 `%LOCALAPPDATA%\CodexLiveWall\config.json` 中的 `cdpPort` 改成对应端口即可复用：
+LiveWall 自己启动并管理调试会话，默认端口 `9337`。若你已经有其他受信任工具启动的回环会话，也可以在配置中仅修改端口来连接已有 Codex；这不会加载或调用那个工具的代码：
 
 ```json
 { "cdpPort": 9335 }
@@ -91,7 +97,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1
 - `random` 随机并避开当前项；`sequential` 按列表顺序循环。
 - 关闭“自定义列表”时自动纳入所有现有及以后新增的视频；开启后按勾选列表播放。
 - 过渡时长 `250–5000 ms`，循环淡化 `0.4–4 s`。
-- glass 模式背景压暗程度可调。
+- Native Glass 背景压暗程度可调；默认 42%，使磨砂下的动态画面保持明显，同时维护文字对比度。
 
 配置位置：`%LOCALAPPDATA%\CodexLiveWall\config.json`。轮换历史和状态在同一目录的 `state.json`，日志为 `livewall.log`。
 
@@ -122,8 +128,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1
 - 手动“下一条”：旧片继续播放，新片加载完成后 `1200 ms` 淡化；默认模式下实测切换不显示任何状态覆盖层。
 - 8 秒压力测试连续完成多次随机轮换；随后还原因默认 300 秒。
 - 大文件节流：临时切换一条 `429.5 MiB` 视频耗时 `33.5 s`；整个传输期间旧视频保持约 `115–120 fps` 继续播放，没有冻结；加载完成后新视频 `3184×1792 / 60 fps`，一次采样 `1252` 帧、`0` 丢帧。超过 `prefetchMaxMB=128` 的候选项不提前占用渲染线程。
-- 恢复验证：`scripts/stop.ps1` 后控制端口关闭，渲染器中 `window.__CODEX_LIVEWALL__` 与注入节点均不存在，Dream Skin 原背景变量恢复；再次 `scripts/start.ps1` 可自动重建播放器。
-- `npm test`：8 项单元测试覆盖配置校验/持久化、Steam 多库解析、Video 筛选/路径穿越防护、顺序/随机调度与单项列表。
+- 恢复验证：`scripts/stop.ps1` 后控制端口关闭，渲染器中 `window.__CODEX_LIVEWALL__`、注入节点和 `data-codex-livewall` 样式标记均被移除；再次 `scripts/start.ps1` 可自动重建播放器。
+- 独立化验证：运行期间 Codex DOM 的第三方换肤标记被置为 `disabled-by-livewall`，LiveWall 的玻璃效果仍正常显示；聊天页、设置页、侧栏、用户消息和输入框均采用 LiveWall 自己的样式。
+- `npm test`：10 项单元测试覆盖配置校验/持久化、Steam 多库解析、Video 筛选/路径穿越防护、顺序/随机调度、单项列表、零第三方依赖与 Native Glass 独立性。
+- 便携发布包：内置官方 Node.js `22.23.1`，解压后的 `Start.cmd` 已用包内运行时实际启动，状态确认 `mode=livewall`、独立玻璃生效、原视频约 `60 FPS`。发布 ZIP 的 SHA-256 记录在同目录 `.sha256` 文件。
 
 ## 安全边界
 
@@ -153,3 +161,7 @@ test/                  Node 内置测试运行器
 ## 许可
 
 MIT。项目中不包含任何 Wallpaper Engine 壁纸、官方 Codex 二进制或第三方用户内容。各壁纸受原作者许可约束。
+
+## 独立实现说明
+
+LiveWall 的学习对象包括公开的 Codex CDP 注入、原生视频 Blob、纯二进制分块与壁纸调度思路，但本项目没有复制任何其他项目的 CSS、JavaScript、C#、构建产物或美术资产，也不把它们列为运行时依赖。视频播放、双播放器过渡、循环接续、分块传输、限速预取、媒体库、调度器、管理面板、Native Glass、启动恢复和测试均为独立实现。运行依赖只有 Windows、官方 Codex，以及可选作为素材来源的 Wallpaper Engine。
