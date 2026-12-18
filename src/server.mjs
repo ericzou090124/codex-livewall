@@ -40,6 +40,7 @@ export function createControlServer(app, configStore) {
       const url = new URL(request.url, 'http://127.0.0.1');
       if (request.method === 'GET' && url.pathname === '/') return serveAsset(response, path.join(SRC, 'ui', 'index.html'), 'text/html; charset=utf-8');
       if (request.method === 'GET' && url.pathname === '/style.css') return serveAsset(response, path.join(SRC, 'ui', 'style.css'), 'text/css; charset=utf-8');
+      if (request.method === 'GET' && url.pathname === '/polish.css') return serveAsset(response, path.join(SRC, 'ui', 'polish.css'), 'text/css; charset=utf-8');
       if (request.method === 'GET' && url.pathname === '/app.js') return serveAsset(response, path.join(SRC, 'ui', 'app.js'), 'text/javascript; charset=utf-8');
       if (request.method === 'GET' && url.pathname === '/api/status') return json(response, 200, app.status());
       if (request.method === 'GET' && url.pathname.startsWith('/api/preview/')) {

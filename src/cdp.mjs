@@ -19,6 +19,7 @@ export class CdpConnection {
     this.WebSocketImpl = WebSocketImpl;
     this.nextId = 1;
     this.pending = new Map();
+    this.listeners = new Map();
     this.closed = false;
     this.ws = null;
   }
@@ -34,12 +35,19 @@ export class CdpConnection {
     this.ws.addEventListener('message', (event) => {
       let message;
       try { message = JSON.parse(event.data); } catch { return; }
-      if (!message.id || !this.pending.has(message.id)) return;
-      const pending = this.pending.get(message.id);
-      this.pending.delete(message.id);
-      clearTimeout(pending.timer);
-      if (message.error) pending.reject(new Error(`${pending.method}: ${message.error.message}`));
-      else pending.resolve(message.result);
+      if (message.id && this.pending.has(message.id)) {
+        const pending = this.pending.get(message.id);
+        this.pending.delete(message.id);
+        clearTimeout(pending.timer);
+        if (message.error) pending.reject(new Error(`${pending.method}: ${message.error.message}`));
+        else pending.resolve(message.result);
+        return;
+      }
+      if (message.method) {
+        for (const listener of this.listeners.get(message.method) || []) {
+          try { listener(message.params || {}, message.sessionId || null); } catch {}
+        }
+      }
     });
     this.ws.addEventListener('close', () => {
       this.closed = true;
@@ -50,17 +58,27 @@ export class CdpConnection {
   }
 
   send(method, params = {}, timeoutMs = 15000) {
+    return this.sendSession(method, params, null, timeoutMs);
+  }
+
+  sendSession(method, params = {}, sessionId = null, timeoutMs = 15000) {
     if (this.closed || !this.ws) return Promise.reject(new Error('CDP connection is closed'));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`${method} timed out`)); }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer, method });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      this.ws.send(JSON.stringify(sessionId ? { id, sessionId, method, params } : { id, method, params }));
     });
   }
 
-  async evaluate(expression, { awaitPromise = true, returnByValue = true, timeoutMs = 15000 } = {}) {
-    const response = await this.send('Runtime.evaluate', { expression, awaitPromise, returnByValue }, timeoutMs);
+  on(method, listener) {
+    if (!this.listeners.has(method)) this.listeners.set(method, new Set());
+    this.listeners.get(method).add(listener);
+    return () => this.listeners.get(method)?.delete(listener);
+  }
+
+  async evaluate(expression, { awaitPromise = true, returnByValue = true, timeoutMs = 15000, sessionId = null } = {}) {
+    const response = await this.sendSession('Runtime.evaluate', { expression, awaitPromise, returnByValue }, sessionId, timeoutMs);
     if (response.exceptionDetails) {
       const detail = response.exceptionDetails.exception?.description || response.exceptionDetails.text || 'Renderer evaluation failed';
       throw new Error(detail);
@@ -70,6 +88,7 @@ export class CdpConnection {
 
   close() {
     this.closed = true;
+    this.listeners.clear();
     try { this.ws?.close(); } catch {}
   }
 }

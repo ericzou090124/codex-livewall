@@ -1,7 +1,7 @@
 /** Browser-side runtime. This function is serialized and injected through CDP. */
 export function installCodexLiveWall(initialConfig) {
   const KEY = '__CODEX_LIVEWALL__';
-  const VERSION = '0.2.0';
+  const VERSION = '0.3.0';
   window[KEY]?.destroy?.();
 
   let config = { ...initialConfig };
@@ -25,6 +25,7 @@ export function installCodexLiveWall(initialConfig) {
     #codex-livewall-stage.clw-livewall::after{content:""!important;position:absolute!important;inset:0!important;z-index:5!important;pointer-events:none!important;opacity:var(--clw-glass-scrim,.24)!important;background:linear-gradient(90deg,rgba(5,9,16,.80) 0%,rgba(5,9,16,.54) 28%,rgba(5,9,16,.24) 58%,rgba(5,9,16,.44) 100%),linear-gradient(0deg,rgba(5,9,16,.72) 0%,rgba(5,9,16,.24) 36%,rgba(5,9,16,.06) 60%,rgba(5,9,16,.30) 100%)!important}
     #codex-livewall-stage.clw-standalone{z-index:2147479000!important;opacity:var(--clw-overlay-opacity,.24)!important;background:transparent!important}
     #codex-livewall-stage video.clw-video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;display:block!important;pointer-events:none!important;user-select:none!important;background:#080c13!important;border:0!important;outline:0!important;will-change:opacity}
+    #codex-livewall-stage .clw-external{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;display:block!important;border:0!important;outline:0!important;pointer-events:none!important;user-select:none!important;will-change:opacity;background:transparent!important}
 
     /* Codex LiveWall native glass surfaces. Written against the rendered Codex geometry; no Dream Skin rules are loaded. */
     html[data-codex-livewall="livewall"]{color-scheme:dark!important;--clw-panel:rgba(9,15,25,.72);--clw-line:rgba(175,210,255,.12);--clw-highlight:rgba(190,225,255,.09)}
@@ -69,8 +70,11 @@ export function installCodexLiveWall(initialConfig) {
   const cache = new Map();
   const uploads = new Map();
   const videos = new Set();
+  const externalNodes = new Map();
   let active = null;
   let paused = Boolean(config.startPaused);
+  let videoVisible = true;
+  let handedOff = false;
   let transitioning = false;
   let loopScheduled = false;
   let desiredRevision = 0;
@@ -198,12 +202,17 @@ export function installCodexLiveWall(initialConfig) {
   async function swapTo(id, durationMs, reason) {
     const entry = cache.get(id);
     if (!entry) throw new Error(`No buffered video for ${id}`);
-    const outgoing = active?.video || null;
+    const wasVisible = videoVisible && !handedOff;
+    const outgoing = wasVisible ? (active?.video || null) : null;
+    const dormant = !wasVisible ? (active?.video || null) : null;
     let incoming;
     try { incoming = await makeVideo(entry); }
     catch (error) { lastError = String(error?.message || error); throw error; }
+    if (dormant) retire(dormant);
     await crossfadeIn(incoming, outgoing, durationMs);
     cancelAnimationFrame(frameCallback);
+    videoVisible = true;
+    handedOff = false;
     active = { id, url: entry.url, video: incoming };
     stage.dataset.activeId = id;
     lastReason = reason;
@@ -233,7 +242,7 @@ export function installCodexLiveWall(initialConfig) {
   function tick() {
     if (destroyed) return;
     const video = active?.video;
-    if (video && !paused && !document.hidden && !transitioning && !loopScheduled && Number.isFinite(video.duration) && video.duration > 0.5) {
+    if (videoVisible && video && !paused && !document.hidden && !transitioning && !loopScheduled && Number.isFinite(video.duration) && video.duration > 0.5) {
       const fade = Math.min(Number(config.loopCrossfadeSeconds) || 1.2, video.duration * 0.28);
       if (video.currentTime >= video.duration - fade && video.currentTime > video.duration * 0.45) {
         loopScheduled = true;
@@ -255,7 +264,7 @@ export function installCodexLiveWall(initialConfig) {
     const video = active?.video;
     const quality = typeof video?.getVideoPlaybackQuality === 'function' ? video.getVideoPlaybackQuality() : null;
     return {
-      version: VERSION, activeId: active?.id || null, cacheIds: [...cache.keys()],
+      version: VERSION, activeId: videoVisible ? (active?.id || null) : null, dormantId: active?.id || null, type: videoVisible && active ? 'video' : null, backend: 'video-native', quality: 'native-video', cacheIds: [...cache.keys()],
       paused, hidden: document.hidden, transitioning, loopScheduled, mode: mode(), fit: config.fit,
       currentTime: video?.currentTime || 0, duration: Number.isFinite(video?.duration) ? video.duration : 0,
       videoWidth: video?.videoWidth || 0, videoHeight: video?.videoHeight || 0,
@@ -340,9 +349,55 @@ export function installCodexLiveWall(initialConfig) {
     },
     resume() {
       paused = false;
-      if (active?.video && !document.hidden) active.video.play().catch((error) => { lastError = String(error?.message || error); });
+      if (videoVisible && active?.video && !document.hidden) active.video.play().catch((error) => { lastError = String(error?.message || error); });
       return status();
     },
+    async suspendVideo(durationMs = 0) {
+      desiredRevision += 1;
+      handedOff = true;
+      const video = active?.video || null;
+      if (video) {
+        const fade = Math.max(0, Number(durationMs) || 0);
+        const started = performance.now();
+        if (fade > 0) {
+          await new Promise((resolve) => {
+            const step = (now) => {
+              if (destroyed || !videoVisible) { resolve(); return; }
+              const t = Math.max(0, Math.min(1, (now - started) / fade));
+              video.style.opacity = String(1 - easeInOut(t));
+              if (t < 1) requestAnimationFrame(step); else resolve();
+            };
+            requestAnimationFrame(step);
+          });
+        }
+        try { video.pause(); } catch {}
+        video.style.opacity = '0';
+      }
+      videoVisible = false;
+      return status();
+    },
+    createExternal(id, kind) {
+      const key = String(id);
+      if (externalNodes.has(key)) api.removeExternal(key);
+      const node = document.createElement(kind === 'web' ? 'iframe' : 'canvas');
+      node.id = `clw-external-${kind}-${key}`;
+      node.className = 'clw-external';
+      node.dataset.livewallExternal = kind;
+      node.style.opacity = '0'; node.style.zIndex = '4';
+      if (kind === 'web') {
+        node.setAttribute('sandbox', 'allow-scripts');
+        node.setAttribute('tabindex', '-1');
+        node.setAttribute('aria-hidden', 'true');
+      }
+      stage.appendChild(node); externalNodes.set(key, node); return { id: key, tag: node.tagName };
+    },
+    externalNode(id) { return externalNodes.get(String(id)) || null; },
+    removeExternal(id) {
+      const key = String(id); const node = externalNodes.get(key);
+      if (node) { if (node.tagName === 'IFRAME') { try { node.src = 'about:blank'; } catch {} } node.remove(); externalNodes.delete(key); }
+      return !externalNodes.has(key);
+    },
+    externalIds() { return [...externalNodes.keys()]; },
     configure,
     status,
     destroy() {
@@ -351,6 +406,8 @@ export function installCodexLiveWall(initialConfig) {
       cancelAnimationFrame(frameCallback);
       observer?.disconnect();
       for (const video of [...videos]) retire(video);
+      for (const node of externalNodes.values()) { if (node.tagName === 'IFRAME') { try { node.src = 'about:blank'; } catch {} } node.remove(); }
+      externalNodes.clear();
       for (const entry of cache.values()) URL.revokeObjectURL(entry.url);
       cache.clear(); uploads.clear();
       stage.remove(); style.remove(); root.removeAttribute('data-codex-livewall');
@@ -364,9 +421,9 @@ export function installCodexLiveWall(initialConfig) {
   document.addEventListener('visibilitychange', () => {
     if (!active?.video) return;
     if (document.hidden) active.video.pause();
-    else if (!paused) active.video.play().catch((error) => { lastError = String(error?.message || error); });
+        else if (videoVisible && !paused) active.video.play().catch((error) => { lastError = String(error?.message || error); });
   });
-  if (!document.hidden && active?.video && !paused) active.video.play().catch(() => {});
+  if (!document.hidden && videoVisible && active?.video && !paused) active.video.play().catch(() => {});
   applyMode();
   window[KEY] = api;
   requestAnimationFrame(tick);

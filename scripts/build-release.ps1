@@ -24,8 +24,8 @@ $stageName = "CodexLiveWall-$version-win-x64"
 $stage = Join-Path $OutputDirectory $stageName
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
-foreach ($directory in @('src', 'scripts')) { Copy-Item -LiteralPath (Join-Path $project $directory) -Destination (Join-Path $stage $directory) -Recurse }
-foreach ($file in @('README.md', 'LICENSE', 'package.json', 'Start.cmd', 'Stop.cmd')) { Copy-Item -LiteralPath (Join-Path $project $file) -Destination $stage }
+foreach ($directory in @('src', 'scripts', 'docs')) { Copy-Item -LiteralPath (Join-Path $project $directory) -Destination (Join-Path $stage $directory) -Recurse }
+foreach ($file in @('README.md', 'CHANGELOG.md', 'LICENSE', 'package.json', 'Start.cmd', 'Stop.cmd')) { Copy-Item -LiteralPath (Join-Path $project $file) -Destination $stage }
 $extract = Join-Path $cache 'node-extract'
 if (Test-Path -LiteralPath $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
 Expand-Archive -LiteralPath $NodeArchive -DestinationPath $extract

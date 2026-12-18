@@ -45,3 +45,20 @@ test('single-item playlists do not repeatedly reload the active video', () => {
     assert.equal(service.chooseNext(service.configStore.value, '2'), null);
   } finally { cleanup(); }
 });
+
+test('one curated rotation can mix Video, Scene and Web while excluding partial backends', () => {
+  const mixed = [
+    { id: '10', title: 'A Video', bytes: 10, megabytes: 1, extension: '.mp4', type: 'video', playable: true },
+    { id: '20', title: 'B Scene', bytes: 10, megabytes: 1, extension: '.pkg', type: 'scene', playable: true },
+    { id: '30', title: 'C Web', bytes: 10, megabytes: 1, extension: '.html', type: 'web', playable: true },
+    { id: '40', title: 'Experimental effects', bytes: 10, megabytes: 1, extension: '.pkg', type: 'scene', playable: false },
+  ];
+  const { service, cleanup } = serviceWith(mixed);
+  try {
+    service.configStore.update({ order: 'sequential', playlist: [] });
+    assert.equal(service.chooseNext(service.configStore.value, '10'), '20');
+    assert.equal(service.chooseNext(service.configStore.value, '20'), '30');
+    assert.equal(service.chooseNext(service.configStore.value, '30'), '10');
+    for (let i = 0; i < 30; i += 1) assert.notEqual(service.chooseNext(service.configStore.value, '20'), '40');
+  } finally { cleanup(); }
+});

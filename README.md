@@ -1,168 +1,88 @@
 # Codex LiveWall
 
-原生高帧率视频壁纸引擎，为 Windows 版 Codex Desktop 提供动态背景。它直接播放 Wallpaper Engine 工坊中的原始视频，不转成 GIF，不重编码成低帧率 WebP，也不修改官方 Codex 安装包。
+原生高帧率动态壁纸引擎，为 Windows 版 Codex Desktop 提供 **Video、Scene、Web** 三类 Wallpaper Engine 壁纸。它直接播放原始视频、用自有 WebGL2 运行时绘制基础 Scene、在隔离 Chromium 中实时运行原始 Web 项目；不修改官方 Codex 安装包，不依赖其他换肤软件。
 
-> 当前版本 `0.2.0` 聚焦 Video，并首次提供完全自包含的 **LiveWall Native Glass** 界面底座。Scene / Web 的原生渲染路线会复用同一套调度与过渡层，但尚未在本版本启用。
+当前版本 **0.3.0**。Video 与 Native Glass 保持 v0.2.0 的质量基线；Scene 与 Web 的覆盖范围、质量路径和仍有缺口的能力在下方及 [兼容性矩阵](docs/COMPATIBILITY.md) 中逐项公开。
 
-## 它解决什么
+## v0.3.0 有什么不同
 
-现有的 Codex 动态背景工具多数停留在三种方案之一：把视频转成静态帧、把低帧率 GIF/WebP 当作动态壁纸，或者用截图叠层牺牲清晰度。Codex LiveWall 把视频解码交给 Codex 自带的 Chromium：
+| 类型 | 原生后端 | 本机覆盖 | 动态来源 | 质量边界 |
+|---|---|---:|---|---|
+| Video | Chromium 原生 video + Blob + 双播放器 | 13 / 13 | 原始 MP4/WebM 实时解码 | 原始分辨率、源帧率，不转码 |
+| Web | sandbox blob iframe + 隔离 Chromium + 本地资产拦截 | 3 / 3 | 原始 HTML/CSS/JS/Canvas/WebGL/video 实时执行 | 保留原项目资源与播放分辨率，不截图、不转码 |
+| Scene | LiveWall 原创 WebGL2 基础引擎 | 4 / 49 原生可播；45 项实验性 | 原始 scene.pkg 纹理、场景图与 CPU 精灵粒子模拟 | 基础层原生实时；未实现的 HLSL/FBO 效果、文字、动画模型等不冒充完成 |
 
-- **保留源画质与源帧率**：工坊 MP4/WebM 原文件以不可变 Blob 交给原生 `<video>`，支持硬件解码。
-- **循环无瞬移**：每个视频结束前，第二播放器从开头起播；两个画面都保持运动并交叉淡化，旧画面淡出后才释放。
-- **切歌保持运动**：新旧壁纸同时播放，新壁纸先完成缓冲和首帧解码，再开始约 1.2 秒的平滑过渡。
-- **自动发现**：读取 Steam 多库的 `libraryfolders.vdf`，只读扫描 `steamapps/workshop/content/431960` 中 `type: video` 的项目。
-- **可调的轮换**：默认每 300 秒切换；顺序／随机；自动纳入全部视频或使用自己的勾选列表。
-- **全列表后台预热、前台不卡**：先缓冲当前壁纸和下一条，再按文件体积从小到大依次预热其余播放列表；被缓存的壁纸点击后直接切换，不再临时传输。默认预算 `2048 MiB`，可完整容纳开发机的 13 条 Video；面板显示 `已缓冲 x / y` 与当前缓存体积。
-- **静默**：切换只改变背景，不弹出“正在切换”或“已切换”覆盖提示。
-- **可恢复**：停止服务会暂停播放器、撤销 Blob URL 并移除注入的层和样式。
-- **自包含原生玻璃**：`v0.2.0` 自带深色磨砂界面、可调背景压暗、文字对比度与恢复逻辑。运行时不加载其他换肤工具的 CSS，也不要求安装其他主题引擎。
+默认轮换、自定义列表、手动切换、混合列表与“下一条”只选择 20 个原生可播项目。45 个实验性 Scene 仍显示在管理面板并列出具体缺口，但不能被误设为轮播项。
 
-## 工作方式
+## 下载与安装
 
-```text
-Steam/WE Workshop 原始视频
-          │ 只读扫描 project.json
-          ▼
-Node.js 控制器（仅 127.0.0.1）
-          │ CDP Runtime.evaluate，256 KiB Base64 分块
-          ▼
-Codex Chromium Renderer
-          │ 组装 Blob URL
-          ├── 当前 <video> ────────┐
-          └── 新/循环 <video> ─────┤ 均可继续运动
-                                   ▼
-                          requestAnimationFrame 交叉淡化
-```
+1. 从 GitHub Releases 下载 **CodexLiveWall-0.3.0-win-x64.zip** 与同名 .sha256 文件。仓库源码不提交 dist 二进制，Release 是普通用户的下载入口。
+2. 校验 ZIP 的 SHA-256。
+3. 解压后双击 **Start.cmd**。ZIP 内置官方 Node.js 22.23.1，无需 npm 或管理员权限。
+4. 管理面板位于 http://127.0.0.1:47878/ 。双击 **Stop.cmd** 暂停并移除所有注入层、恢复官方界面。
 
-播放器不使用 `file://` 或直接媒体 HTTP 地址。Chromium 会拒绝不可信页面中的媒体 URL；Blob 是渲染器自己创建的，因此无需关闭 Codex 的 URL 安全检查，也无需放宽 CSP。
+环境：Windows 10/11 x64、官方 Microsoft Store 版 Codex Desktop。Video/Web/Scene 的内容来自本机 Wallpaper Engine 工坊；发布包不包含任何第三方壁纸、字体、音乐或美术资源。
 
-默认视觉模式是 **livewall（LiveWall Native Glass）**。它把视频放在 Codex 原生界面之下的独立合成层，并用自己的玻璃规则处理侧栏、主内容区、消息卡片、输入框、设置页和弹窗。背景经磨砂模糊后仍保留动态色彩与运动，文字和交互控件保持清晰。
+## 管理网页端
 
-如果检测到其他工具曾经注入的换肤标记，LiveWall 只在播放期间临时停用该标记，避免两套样式叠加；它不读取、不调用也不修改对方的脚本、文件或主题。停止 LiveWall 后会恢复原来的 DOM 标记。即便机器上从未安装任何其他换肤项目，Native Glass 仍可独立工作。
+- 当前壁纸、类型、后端、质量路径、实测回调帧率、画质尺寸、轮换状态和当前预加载数。
+- 全部 65 个本地项目的类型计数；可按 **视频 / 场景 / 网页** 与 **原生可播 / 实验性 / 已就绪** 筛选或搜索。
+- 场景卡片展示 PKGV 版本、图像层与粒子系统数；实验项目显示具体 blocker，例如 “25 effect reference(s) · 3 text layer(s)”，按钮禁用，避免静默降级。
+- 统一控制暂停/继续、下一条、重新扫描、300 秒间隔、随机/顺序、自定义列表、切换淡化与 Native Glass 压暗。
+- 系统面板展示当前后端、类型分布与已就绪/预算字节数。
 
-`standalone` 仅作为诊断用点击穿透顶层模式，生产使用应选择默认的 `livewall`。
+## Video：保持 v0.2.0 基线
 
-## 环境
+- 工坊 MP4、WebM、M4V、MOV 以不可变 Blob 交给 Codex Chromium 的 video 元素，不重新编码。
+- 全部 Video 列表按体积递增后台预热，默认预算 2048 MiB；当前项与下一条优先。开发机 13 条 Video 已再次预热，约 1.807 GB。
+- 循环结束前第二个播放器从开头起播，两张真实运动的画面交叉淡化；手动切换先解码首帧再淡入，默认 1200 ms，静默无提示。
+- 自动扫描 Steam 多库；默认 300 秒、随机/顺序、避开当前项、自定义列表；页面最小化时暂停并可恢复。
+- v0.2.0 已记录的原始 4K 视频约 60.5 FPS、0 丢帧等实机证据继续有效；发布前本轮还回归了 Video 在 3840×2160 原文件上约 54–60 FPS 的实测读数。
 
-- Windows 10/11 x64
-- Node.js 22 或更高；发布 ZIP 内置官方 Node 运行时，普通用户无需另装
-- 官方 Microsoft Store `OpenAI.Codex`
-- 一个只绑定 `127.0.0.1` 的 Codex 调试会话
-- 可选：Wallpaper Engine 与本地工坊视频
+## Scene：原创 WebGL2 基础运行时
 
-## 开始使用
+实现位于 src/scene-runtime.js；Node 侧只读能力检查位于 src/scene-package.mjs。
 
-普通用户直接下载 `dist/CodexLiveWall-0.2.0-win-x64.zip`，解压后双击 `Start.cmd` 即可。压缩包内置 Node.js `22.23.1`，不需要 npm、管理员权限或其他换肤工具。`Stop.cmd` 会停止播放并恢复界面。
+- PKGV0005–0025 容器入口读取；TEXB 容器、LZ4 块解压、RGBA/RG/R8 原始像素、JPEG/PNG FreeImage 载荷、DXT1/3/5 GPU 上传以及内嵌 MP4 视频纹理路径。
+- 解析 scene.json 的相机、正交投影、对象 origin/scale/angles/color/alpha、模型→材质→pass 关系；genericimage2/3/4 以原生 WebGL2 纹理四边形绘制。
+- genericparticle 精灵模拟：sphere/box 发射、寿命/大小/颜色/速度/旋转、重力与角运动、淡入淡出、alpha/size/position 振荡、size/color 变化、湍流等。粒子在 CPU 更新，由 GPU 批量绘制，不把整帧回传 controller。
+- 工坊包未包含的官方默认粒子贴图不会被复制。LiveWall 用 Canvas2D 原创生成花瓣、柔光、雾气、雨滴、光柱等语义相近形状，并保留粒子颜色、运动与原始分辨率。这属于独立近似资源，不声称与官方 stock 贴图逐像素一致。
+- 在开发机 Codex 中通过真实原生路径逐项播放并采集：3818623811（Ye Shunguang）、1959836574（In The Early Morning Forest）、3032020481（nezuko for vertical）、3625682624（Frieren - Vertical Monitor）。画布为当前 1974×1254 物理像素；非聚焦自动化采样约 238–240 次/秒并不等同显示器刷新率，报告只把它作为回调吞吐，不冒充显示器 FPS。303 的风铃状背景与飘落粒子、195 的森林/雾/光斑/萤火粒子均由实时循环生成；381 原始项目本身是静态图层，不伪称动态。
 
-```powershell
-git clone <your-repo-url> codex-livewall
-cd codex-livewall
-npm test
-```
+**明确未实现，因此不进入 native 池：** HLSL/FBO 效果链与后处理、SceneScript、文字排版与字体栅格化、骨骼/动画模型（animationlayers）、网格/灯光等非图像非粒子对象、rope/ropetrail/spritetrail 粒子、音频反应、鼠标交互效果。45 个本机 Scene 因这些缺口被静态分类为 experimental；没有用静帧或预渲染视频替代。
 
-新会话默认连接 `127.0.0.1:9337`。如果 Codex 普通运行且没有调试端口：
+## Web：隔离的原始网页运行时
 
-```powershell
-# 保存 Codex 中未发送的输入。此命令会请求关闭旧窗口并用独立 profile 重新打开。
-powershell -ExecutionPolicy Bypass -File .\scripts\start-codex.ps1 -RestartCodex
+实现位于 src/web-package.mjs 与 src/app.mjs。
 
-# 启动后台服务并打开管理面板
-powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -Open
-```
+- 在 Codex 渲染器内创建 sandbox="allow-scripts" 的 blob iframe，无 allow-same-origin、无 Node 权限，不能读取 Codex 页面 DOM。iframe 是独立 Chromium 进程目标。
+- 原始 HTML、CSS、JS 在隔离目标内执行；样式内联、字体转 data URL，图片/音频/视频指向虚拟 https://livewall.local/asset/...。该域名的请求由本机 controller 的 CDP Fetch 拦截并从项目目录读取，支持 Range 206；不访问公网伪造资源，拒绝路径越界。
+- 默认静音所有媒体。开场画面为暂停视频时，controller 对作者自己的可见 Play 控件发送一次 CDP 可信鼠标事件，使需要用户手势的 Web 壁纸真正开始播放。
+- 实测三项：3828896000（原生 Canvas2D 落叶，1974×1254 画布持续变化）；3842894862（intro 与 loop 两个 2560×1690 视频就绪，intro 播放结束后自动切换为 loop，未见 console/runtime 错误）；3683176053（原 1920×1080 WebM MV 在本地 Range 响应后 readyState=4、静音自动播放，时钟与作者界面实时运行，资源请求 200/206，无 console/runtime 错误）。
+- 停止或切走时 iframe 导航到 about:blank 并移除，CDP 会话解绑、交付记录删除；下次进入重新建立，原工坊文件从未修改。
 
-LiveWall 自己启动并管理调试会话，默认端口 `9337`。若你已经有其他受信任工具启动的回环会话，也可以在配置中仅修改端口来连接已有 Codex；这不会加载或调用那个工具的代码：
+**Web 边界：** 当前本地样本使用经典脚本与内联脚本；ES module 入口会明确报需专用导入桥，不会静默显示白页。为保持 Codex 可操作，壁纸层 pointer-events:none，作者播放器里的后续手动切歌/拖进度目前不能直接点击；媒体默认静音，所以依赖真实系统音频的频谱监听不承诺完整。外网 API、跨域 fetch 与依赖用户登录态的 Web 项目未列入原生验证集。
 
-```json
-{ "cdpPort": 9335 }
-```
+## 统一轮换、预加载与恢复
 
-管理面板默认在 `http://127.0.0.1:47878/`。创建桌面和登录启动入口：
+- 三类原生项目可放进同一随机/顺序池；Web、Scene、Video 之间切换使用完整舞台 opacity 过渡。旧 Video 在交接后暂停；旧 Scene 停止 rAF 并释放 WebGL 资源；旧 Web 清空并移除会话。
+- warmAllVideos 继续完整预热 Video；原生 Scene 包体积较小，也按预算提前交付到浏览器内存并保留，重进时直接重建 GPU 播放器；Web 只预创建轮换下一条，避免多个重网页同时运行。控制台“已就绪”按实际交付计数。
+- 暂停/继续：Video 停止/恢复原播放器；Scene 取消并重建 rAF，恢复粒子时钟；Web 暂停 CSS/WAAPI 动画与媒体，继续时恢复。最小化时 Scene 保留待执行 rAF，重新可见后继续。
+- Stop/服务退出销毁三类运行时，移除舞台与 Native Glass 标记。未改官方 WindowsApps、app.asar、签名、API Key 或 Base URL；控制和调试端点仅回环。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\install-shortcuts.ps1
-```
+## 开发与测试
 
-停止并从 Codex 移除播放器：
+    npm test
+    npm start
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1
-```
+使用系统 Node 22+ 做单元测试；交付包内置 Node 22.23.1。构建脚本为 scripts/build-release.ps1，默认读取 dist/.node-cache 中的官方 Node ZIP 并校验其 SHA-256。
 
-## 管理面板
+测试覆盖配置校验与持久化、Video 扫描与大小限制、PKGV 索引与能力分类、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性。v0.3.0 共 16 项自动化测试通过；另有实机矩阵证据与本机兼容性盘点保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
 
-- 当前壁纸、预览、实测 FPS、原始分辨率、过渡状态和已缓冲条目。
-- 暂停／继续、下一条、重新扫描。
-- 间隔 `5–86400` 秒，默认 `300` 秒。
-- `random` 随机并避开当前项；`sequential` 按列表顺序循环。
-- 关闭“自定义列表”时自动纳入所有现有及以后新增的视频；开启后按勾选列表播放。
-- 过渡时长 `250–5000 ms`，循环淡化 `0.4–4 s`。
-- Native Glass 背景压暗程度可调；默认 24%。主聊天区不再叠加整块模糊，输入框仅保留约 3px 的低强度磨砂，让后面的动态画面轮廓和颜色明显可见；设置页保留较强的磨砂以保证表单清晰。
+## 研究与独立实现
 
-配置位置：`%LOCALAPPDATA%\CodexLiveWall\config.json`。轮换历史和状态在同一目录的 `state.json`，日志为 `livewall.log`。
-
-## Video 支持边界
-
-- 当前扫描器接受本地工坊 `type: video` 且文件为 MP4、M4V、WebM 或 MOV。
-- 是否可播放取决于 Codex Chromium 的编解码器；Window 官方构建对 H.264 MP4 支持最好。
-- 默认单文件上限 512 MiB。更大的视频保留在库中但标记为不可播放，可提高 `maxVideoMB`。
-- 当前所有视频静音播放，不修改循环点处的原文件内容。再编码为真正周期闭环需要逐文件内容分析；本版本通过两个真实运动的播放器交叉淡化解决观感问题。
-- 只读取文件，不修改 Steam/WE 文件，不上传任何内容。
-- 页面隐藏或最小化时暂停；重新可见时从当前播放器恢复。
-
-## Scene / Web 路线
-
-本版本不把 Scene 截图冒充动态背景。后续会先实现单独的实验后端，再进入稳定通道：
-
-1. 评估 WebWallGL 的 Scene/Web 兼容层，提供 GPU 实时场景、作者属性、音频响应与失败回退。
-2. 验证 Wallpaper Engine `playInWindow` 原生窗口、捕获与窗口叠层方案，覆盖 WebWallGL 不兼容的项目。
-3. 复用本版本的预加载、切换队列、交叉淡化、恢复与控制面板。
-
-## 验证记录（开发机，2026-12-18）
-
-- Wallpaper Engine 工坊识别：`13` 个 Video、`49` 个 Scene、`3` 个 Web、`4` 个无类型记录；只有 Video 进入播放库。
-- 《守岸人》原始 `2340×1080 / 60 fps`：Chromium 实测 `60.2 fps`，一次采样 `257` 帧，`0` 丢帧。
-- 《库莉姆 Cream》原始 `3840×2558 / 30 fps`：实测约 `30 fps`。
-- 一条原始 `5102×2160 / 120 fps` 视频：实测 `120.5 fps`，采样期间 `917` 帧仅 `3` 帧丢弃。
-- 19.78 秒《紫罗兰永恒花园》完成自动循环过渡，`58–60 fps`；自循环后 `lastReason=seamless-loop`。
-- 手动“下一条”：旧片继续播放，新片加载完成后 `1200 ms` 淡化；默认模式下实测切换不显示任何状态覆盖层。
-- 8 秒压力测试连续完成多次随机轮换；随后还原因默认 300 秒。
-- 大文件节流：预热完成前临时切换一条 `429.5 MiB` 视频耗时 `33.5 s`；整个传输期间旧视频保持约 `115–120 fps` 继续播放，没有冻结；加载完成后新视频 `3184×1792 / 60 fps`，一次采样 `1252` 帧、`0` 丢帧。预热完成后该文件已在 Blob 缓存中，再次选择无需重复传输。
-- 全列表预热实测：13 条 Video 全部缓存用时约 `2 分 10 秒`，缓存 `1723 MiB / 2048 MiB`。预热完成后点击最大的 `429.5 MiB` 视频，从请求到完成 `1200 ms` 交叉淡化并切换为当前壁纸耗时约 `1.33–1.64 秒`（包含过渡本身），不再等待 33.5 秒传输；切换后约 `60 FPS`、丢帧 `0`。
-- 恢复验证：`scripts/stop.ps1` 后控制端口关闭，渲染器中 `window.__CODEX_LIVEWALL__`、注入节点和 `data-codex-livewall` 样式标记均被移除；再次 `scripts/start.ps1` 可自动重建播放器。
-- 独立化验证：运行期间 Codex DOM 的第三方换肤标记被置为 `disabled-by-livewall`，LiveWall 的玻璃效果仍正常显示；聊天页、设置页、侧栏、用户消息和输入框均采用 LiveWall 自己的样式。
-- `npm test`：10 项单元测试覆盖配置校验/持久化、Steam 多库解析、Video 筛选/路径穿越防护、顺序/随机调度、单项列表、零第三方依赖与 Native Glass 独立性。
-- 便携发布包：内置官方 Node.js `22.23.1`，解压后的 `Start.cmd` 已用包内运行时实际启动，状态确认 `mode=livewall`、独立玻璃生效、原视频约 `60 FPS`。发布 ZIP 的 SHA-256 记录在同目录 `.sha256` 文件。
-
-## 安全边界
-
-- 控制与 CDP 都只使用 `127.0.0.1`。
-- 不读取聊天正文、API Key 或 Base URL。
-- 不改 WindowsApps、`app.asar`、官方签名或 Codex 配置。
-- 不绕过 CSP 或 Chromium URL 安全检查；媒体经受控 CDP 分块成为渲染器自有 Blob。
-- 运行中的本机调试端口没有身份认证；只应在可信的本机会话中使用。停止 LiveWall 会撤销其层；完全退出调试版 Codex 才会关闭端口。
-- 预览图路径和工坊视频路径在加入库前验证为项目目录内的普通文件。
-
-## 开发
-
-```text
-src/
-  main.mjs             单实例后台服务
-  app.mjs              CDP、分块传输、缓冲、调度与状态
-  client-runtime.js    注入到 Codex 的双播放器运行时
-  cdp.mjs              Node 22 内置 WebSocket 的极简 CDP 客户端
-  library.mjs          Steam 多库与 Video 项目扫描
-  config.mjs           校验、默认值与原子持久化
-  server.mjs           仅回环的管理 API 与静态面板
-  ui/                  零构建步骤的管理面板
-scripts/               Windows 启动、恢复、Codex 调试会话与快捷方式
-test/                  Node 内置测试运行器
-```
+公开实现研究见 [docs/RESEARCH.md](docs/RESEARCH.md)，模块职责见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。学习对象包括 linux-wallpaperengine、WebWallGL、DSH wallpaper engine 与 we-for-vscode 的公开文档/实现思路；LiveWall 未复制它们的源码、CSS、着色器、资源或构建产物，也不把任何其他壁纸工具列为依赖。项目无 npm dependencies、无 devDependencies、无 CDN 脚本或外部字体。
 
 ## 许可
 
-MIT。项目中不包含任何 Wallpaper Engine 壁纸、官方 Codex 二进制或第三方用户内容。各壁纸受原作者许可约束。
-
-## 独立实现说明
-
-LiveWall 的学习对象包括公开的 Codex CDP 注入、原生视频 Blob、纯二进制分块与壁纸调度思路，但本项目没有复制任何其他项目的 CSS、JavaScript、C#、构建产物或美术资产，也不把它们列为运行时依赖。视频播放、双播放器过渡、循环接续、分块传输、限速预取、媒体库、调度器、管理面板、Native Glass、启动恢复和测试均为独立实现。运行依赖只有 Windows、官方 Codex，以及可选作为素材来源的 Wallpaper Engine。
+MIT。项目不包含 Wallpaper Engine 壁纸、官方 Codex 二进制或第三方音乐/美术资源；本机工坊与内置 stock 贴图语义均由用户已有的 Wallpaper Engine 提供，LiveWall 的运行时形状为自己绘制。各壁纸和素材仍受原作者许可约束。
