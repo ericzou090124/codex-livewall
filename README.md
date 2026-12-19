@@ -2,10 +2,13 @@
 
 原生高帧率动态壁纸引擎，为 Windows 版 Codex Desktop 提供 **Video、Scene、Web** 三类 Wallpaper Engine 壁纸。它直接播放原始视频、用自有 WebGL2 运行时绘制基础 Scene、在隔离 Chromium 中实时运行原始 Web 项目；不修改官方 Codex 安装包，不依赖其他换肤软件。
 
-当前版本 **0.12.0**。它修复了粒子透明度与尺寸/颜色生命周期的语义，解决自然光束突然闪现、火把/火花/余烬过亮爆闪，以及带帧表的动画 Scene 被整张图集平铺的问题。
+当前版本 **0.12.0**。它修复粒子透明度与尺寸/颜色生命周期语义、动画 Scene 纹理和缓存/隐藏 Web 治理，并把原生能力扩展到 4× 下采样 Under 模糊、13×13 Overlay 光线、带遮罩的方向抖动及 4200 容量的受限 Scene。
 
 ## v0.12.0 自然光与粒子淡出修复
 
+- 原生 `blur` 仅放行精确的四分之一分辨率双 FBO 图：4× 下采样、两次 3×3 可分离高斯、默认全透明度的白色 Under 合成及零偏移；独立实现 `common_composite.h` 所需的偏移/合成语义。`godrays` 增补 13×13 核与 Overlay，非直绘 `lightshafts` 增补渐变渲染，遮罩 `shake` 只在该实例实际绑定第 3 号透明度贴图时放行。
+- 新准入 `3826867383` 在官方 Codex WebGL2 中为 59.5–59.8 FPS、3 个效果层共 13 pass、2 条光束，GPU 59.41 MiB、CPU 0.54 ms、零慢帧/错误；官方像素读回 1.2 秒内变化 89.2%，隔离全帧截图核对正常。
+- 粒子容量准入预算从 4096 调至 4224；`3780509609` 的 4200 容量在官方 Codex WebGL2 中连续 180 秒运行 10,510 帧，平均约 58.4 FPS，GPU 稳定 345.4 MiB（低于 384 MiB 软线），CPU 平均 8.79 ms，21 个非连续慢帧、最大 43.5 ms，零错误和越界；官方读回 47.7% 像素变化并保留隔离截图。6048/13568 容量样本仍禁用，60 FPS、CPU 和 GPU 熔断线未放宽。
 - 修复 `alphafade`：`fadeintime` 是淡入完成时占寿命的比例，`fadeouttime` 是开始淡出时占寿命的比例，并持续下降至寿命结束；缺省值修正为引擎使用的 50% 淡入、50% 开始淡出。此前错误地把它们当作秒数并把缺省淡出当作零或过晚，导致光束与短寿命火花在死亡前长期满亮后突然消失。
 - `3625682624 / Frieren - Vertical Monitor` 的两组光束寿命 8–20 秒，指定 `fadeintime: 0.1`：现在分别用 0.8–2 秒渐亮，并在最后 10% 寿命（0.8–2 秒）渐暗，而不是 0.1 秒内突然出现、结束时瞬灭。
 - 修复粒子 `sizechange` / `colorchange` 共性算子：按 `starttime`/`endtime` 生命周期比例插值，使用引擎缺省起止值，并按顺序相乘多个 `sizechange`。此前 `magic_sparkle`、`torch`、`ember` 等标准预设会长期超出作者尺寸；3752434971 的中央加色火花因此形成脉动亮斑。修复前后各 8 秒隔离采样中，平均亮度峰谷由约 10.6 降至约 1.9（0–255），中央爆亮团消失，只保留小幅渐隐的火花。
@@ -13,8 +16,8 @@
 - 官方 Codex 真机 v0.12.0 自然光修复阶段记录过 55 个连续样本：56.8–60 FPS、CPU 最大 0.31 ms、估算 GPU 8.41 MiB；本轮隔离 Chromium 对爆闪候选做修复前后对照并保留截图。
 - 本轮重启本地控制器后，官方 Codex 中 3752434971 为 54.3–55.1 FPS、CPU 0.85–0.98 ms、最大帧 5.6 ms、无慢帧或错误；3223388556 在约 58–59.7 FPS 下显示单幅 100 帧动画，GPU 估算 8.23 MiB，10 次图集切换中仅首次初始化同步解码、其余 9 次均为预取命中，无错误或越界。存在少量孤立慢帧（前约 14 秒 2 次、最大 21.6 ms；约 33 秒累计 12 次、最大 32.7 ms），未形成连续超预算，也不把 60 FPS 目标写成零抖动。
 - 修复 R2 暴露的缓存瞬时超目标：`plannedNextId` 仅在正常规划/状态快照中显式保护，手动或回退切换不再让过期计划粘住第三份大缓存。相同复现场景由峰值 526.40 MiB 降到 510.43 MiB，并在淘汰与交接全过程保持 ≤512 MiB。
-- Web 的预取/挂载在 Codex 页面隐藏时延迟而不开媒体熔断，恢复可见后再试；新增回归验证隐藏时不会创建隔离 frame target、也不会累计 `circuitOpenings`。当前测试进程的 Chromium 在后续重启后暂时未暴露隔离 iframe target，因此不把可见 Web 重挂写成已实测通过。
-- 62/62 自动化测试通过。`alphafade` 参数是寿命比例并淡出至寿命结束；`sizechange`/`colorchange` 为钳制生命周期斜坡；动画纹理按帧表播放；缓存切换保护与隐藏态 Web 延迟均有回归覆盖。
+- Web 的预取/挂载在 Codex 页面隐藏时延迟而不开媒体熔断，恢复可见后再试；回归验证隐藏时不会创建隔离 frame target、也不会累计 `circuitOpenings`。用户重启官方 Codex 后，三个原生 Web 样本均恢复隔离 OOPIF 挂载：3842894862 达 104.6–240 FPS、3683176053 达 148–152 FPS、3828896000 达 240–285 FPS，均无错误，并保留官方截图。
+- 65/65 自动化测试通过。`alphafade` 寿命比例、粒子尺寸/颜色斜坡、动画纹理帧表、缓存切换保护、隐藏态 Web 延迟、精确模糊/叠加辅助函数、遮罩抖动绑定与粒子容量边界均有回归覆盖。本机池为 **34 native / 31 experimental / 0 unsupported**，其中原生 Scene 18 个。
 
 ## v0.11.0 休眠 Video 缓存回收修复
 
@@ -84,19 +87,19 @@
 - 守卫识别所有带窗口的官方 Codex 主进程。已有受管窗口时，出现普通重复实例会关闭该重复进程、将带背景窗口切回前台；没有受管窗口时，会先拉起受管实例并等端口就绪，再关闭普通实例。首次从普通入口启动可能需要短暂重开一次，这是官方进程未带调试参数时恢复注入的唯一可靠方式。
 - `Stop.cmd` 同时停止控制器和守卫并移除注入层；受管 Codex 窗口本身可继续使用，重新点击 LiveWall Codex 图标会再次启动服务与背景。守卫、启动器和安装器不引用 Codex++、不启动它，也不把它作为依赖。
 
-## v0.4.0 有什么不同
+## 当前能力概览
 
 | 类型 | 原生后端 | 本机覆盖 | 动态来源 | 质量边界 |
 |---|---|---:|---|---|
 | Video | Chromium 原生 video + Blob + 双播放器 | 13 / 13 | 原始 MP4/WebM 实时解码 | 原始分辨率、源帧率，不转码 |
 | Web | sandbox blob iframe + 隔离 Chromium + 本地资产拦截 | 3 / 3 | 原始 HTML/CSS/JS/Canvas/WebGL/video 实时执行 | 保留原项目资源与播放分辨率，不截图、不转码 |
-| Scene | LiveWall 原创 WebGL2 引擎 + 效果编译器 + FBO pass 图 + shape 直绘 | 11 / 49 原生可播；38 项实验性 | 原始 scene.pkg 纹理、父子场景图、CPU 精灵粒子、本地效果链、FBO 卷积、后处理、shape 光束与指针水波反馈 | 17 个已实机验证效果族；文字、SceneScript、动画模型、绳带粒子、音频及未验证效果变体等不冒充完成 |
+| Scene | LiveWall 原创 WebGL2 引擎 + 效果编译器 + FBO pass 图 + shape 直绘 | 18 / 49 原生可播；31 项实验性 | 原始 scene.pkg 纹理、父子场景图、CPU 精灵粒子、本地效果链、FBO 卷积、后处理、shape 光束、指针水波反馈与受限 rope trail | 18 个已实机验证效果族；受限时钟/日历文字、动画纹理与 ropetrail 子集；音频驱动、高级 SceneScript/排版、动画模型、其它效果变体等不冒充完成 |
 
-默认轮换、自定义列表、手动切换、混合列表与“下一条”只选择 27 个原生可播项目。38 个实验性 Scene 仍显示在管理面板并列出具体缺口，但不能被误设为轮播项。
+默认轮换、自定义列表、手动切换、混合列表与“下一条”只选择 34 个原生可播项目。31 个实验性 Scene 仍显示在管理面板并列出具体缺口，但不能被误设为轮播项。
 
 ## 下载与安装
 
-1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.7.0-win-x64.zip** 与同名 .sha256 文件。旧的 v0.6.2/v0.6.1/v0.6.0/v0.5.0/v0.4.0/v0.3.0/v0.2.0 资产保留；Release 是普通用户的下载入口。
+1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.12.0-win-x64.zip** 与同名 .sha256 文件。旧版本资产保留；Release 是普通用户的下载入口。
 2. 校验 ZIP 的 SHA-256。
 3. 解压后双击 **Start.cmd**。ZIP 内置官方 Node.js 22.23.1，无需 npm 或管理员权限。
 4. 如希望普通桌面/开始菜单 Codex 图标也启动带背景的受管会话，可显式双击 **Install.cmd**。它会备份当前用户原快捷方式、提取官方 Codex 图标并重写桌面 `ChatGPT.lnk`、桌面与 Startup 的 `Codex LiveWall.lnk`、用户开始菜单 `Codex.lnk`；这一步不会在下载或解压时自动发生。
@@ -115,7 +118,7 @@
 ## Video：保持 v0.2.0 基线
 
 - 工坊 MP4、WebM、M4V、MOV 以不可变 Blob 交给 Codex Chromium 的 video 元素，不重新编码。
-- 全部 Video 列表按体积递增后台预热，默认预算 2048 MiB；当前项与下一条优先。开发机 13 条 Video 已再次预热，约 1.807 GB。
+- 全部 Video 列表按体积递增后台预热，默认采用 512 MiB 统一缓存预算；当前项与下一条优先，后台单文件上限 128 MiB，大文件点播仍按原始质量播放。
 - 循环结束前第二个播放器从开头起播，两张真实运动的画面交叉淡化；手动切换先解码首帧再淡入，默认 1200 ms，静默无提示。
 - 自动扫描 Steam 多库；默认 300 秒、随机/顺序、避开当前项、自定义列表；页面最小化时暂停并可恢复。
 - v0.2.0 已记录的原始 4K 视频约 60.5 FPS、0 丢帧等实机证据继续有效；发布前本轮还回归了 Video 在 3840×2160 原文件上约 54–60 FPS 的实测读数。
@@ -132,11 +135,11 @@
 - v0.4.0 新增 `src/scene-shader.mjs`：无 `eval` 的递归下降组合表达式求值、`#if/#elif/#ifdef`、include 白名单、GLSL ES 3.00 两阶段转换、行向量 `mul`、显式浮点提升及整数数组/循环保留。Node 分类器与服务端注入浏览器使用同一翻译工厂。
 - 单通道效果链由全尺寸 RGBA8 双目标乒乓驱动，支持参数化时间/分辨率/纹理 uniform、mask、缺省程序噪声与云密度；已验证 waterripple、foliagesway、clouds、opacity、waterwaves、pulse、tint、shake、iris、swing、twirl。
 - 多通道 FBO 支持 `rgba_backbuffer`、`rgba8888`、R8 目标和 `bind[].index` 的 `previous`/命名目标重绑；`godrays`、`shine`、`glitter`、`localcontrast` 与 `lightshafts` 已进入实机验证的 Scene。`fullscreenlayer` 用翻转 blit 快照前序画面，方向与源纹理一致。
-- v0.6.0 增加跨帧持久反馈目标与指针/帧时长/效果投影 uniform。3656628849 的两张 512×327 RGBA8 目标持续保存水波状态；鼠标移动和点击都经真实页面事件进入 shader，视觉与 FBO 读回证据见任务记录；兼容矩阵中的其它 40 个 Scene 仍因明确缺口不进入 native 池。v0.6.1 将指针差分、点击与持久反馈固定到 Wallpaper Engine 同等的 60 Hz 步进，防止高渲染帧率造成反馈失敏。
+- v0.6.0 增加跨帧持久反馈目标与指针/帧时长/效果投影 uniform。3656628849 的两张 512×327 RGBA8 目标持续保存水波状态；鼠标移动和点击都经真实页面事件进入 shader，视觉与 FBO 读回证据见任务记录。v0.6.1 将指针差分、点击与持久反馈固定到 Wallpaper Engine 同等的 60 Hz 步进，防止高渲染帧率造成反馈失敏。
 - v0.7.0 将对象变换提升为父子世界矩阵，统一用于图像、shape 与精灵粒子；3473549081 的 3 个 parent 子层与 34-pass FBO 链回归通过。3674480971、3489495115 的真实 Codex 读回分别记录 4,366 / 661,545 个独立光束贡献像素，其中 2,833 / 600,426 个随时间变化，详见兼容矩阵和任务证据。
-- 新原生项目最终实机约 234–240 回调 FPS、`issues=[]`：3815666789（祀满潜，waterripple→foliagesway，2 pass）；3123908089（Pink Alley Vertical，2 层 clouds×2/foliagesway/opacity 4 pass 加原有粒子）；3473549081（Frieren bright sky，9 个效果层 34 pass，含 shine/localcontrast FBO 与后处理）；3575419723（Blue Glow Beach，单层 18 pass，含 godrays/glitter/localcontrast FBO）。时间样本读回分别观察到约 90.4%、96.5%、99.5%、83.9% 整帧像素变化；回调吞吐、像素差与截图证据保存在任务证据中，不声称逐像素等同闭源引擎。
+- v0.12.0 增补 `blur` 精确四分之一分辨率双 FBO 图、`godrays` 13×13 Overlay 与受限 `shake` 透明度遮罩，并把粒子准入容量调到 4224。3826867383 在官方 Codex WebGL2 中实测 59.5–59.8 FPS、GPU 59.41 MiB、零错误；3780509609 连续 180 秒累计 10,510 帧、平均约 58.4 FPS、GPU 稳定 345.4 MiB、零错误和越界。像素差、资源峰值、慢帧与截图证据保存在任务证据中，不声称逐像素等同闭源引擎。
 
-**仍未实现，因此不进入 native 池：** SceneScript；文字排版与字体栅格化；骨骼/动画模型（animationlayers）；网格/灯光等非图像非粒子对象；rope/ropetrail/spritetrail 粒子；音频反应；`cursorripple` 的碰撞遮罩/着色变体；以及未列入实机验证的其它效果族/组合。38 个本机 Scene 因这些缺口被静态分类为 experimental；没有用静帧或预渲染视频替代。
+**仍未实现，因此不进入 native 池：** 音频驱动画面；受限时钟/日历之外的 SceneScript；缺失字体、高级文字排版与多文字效果；骨骼/动画模型（animationlayers）；网格/灯光等非图像非粒子对象；受限子集之外的 rope/ropetrail/spritetrail；`cursorripple` 的碰撞遮罩/着色变体；以及未列入实机验证的其它效果族/组合。31 个本机 Scene 因这些缺口被静态分类为 experimental；没有用静帧或预渲染视频替代。
 
 ## Web：隔离的原始网页运行时
 
@@ -164,7 +167,7 @@
 
 使用系统 Node 22+ 做单元测试；交付包内置 Node 22.23.1。构建脚本为 scripts/build-release.ps1，默认读取 dist/.node-cache 中的官方 Node ZIP 并校验其 SHA-256。安装或升级后运行 `scripts\install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 更新当前用户的图标和守卫；原桌面 ChatGPT 快捷方式保存在 `%LOCALAPPDATA%\CodexLiveWall\backups`。
 
-测试覆盖配置校验与持久化及旧 schema→v3 铺满迁移、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数/atan2/纹理格式语法与无动态求值、shape DIRECTDRAW 与可见性默认值、已验证 pass 图白名单与 cursorripple 反馈图绑定、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.7.0 共 27 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
+测试覆盖配置与缓存迁移、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数/atan2/纹理格式与 composite/overlay 语法、shape DIRECTDRAW 与可见性默认值、精确 pass 图白名单、cursorripple 反馈绑定、遮罩 shake、粒子容量边界、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.12.0 共 65 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
 
 ## 研究与独立实现
 

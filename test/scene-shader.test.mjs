@@ -83,3 +83,26 @@ void main(){
   assert.match(result.vertex, /float a = atan\(a_Position\.y, a_Position\.x\)/); assert.doesNotMatch(result.vertex, /atan2/);
   assert.match(result.fragment, /\.rgb;/); assert.doesNotMatch(result.fragment, /TEX2FORMAT == FORMAT_R8/);
 });
+
+test('Scene shader translator supplies bounded composite and overlay helpers without external headers', () => {
+  const source = `
+// [COMBO] {"combo":"COMPOSITE","default":2}
+// [COMBO] {"combo":"BLENDMODE","default":26}
+// [COMBO] {"combo":"COMPOSITEMONO","default":0}
+// [COMBO] {"combo":"BLURALPHA","default":1}
+#include "common_composite.h"
+uniform sampler2D g_Texture0;
+uniform sampler2D g_Texture1; // {"combo":"MASK","mode":"opacitymask"}
+uniform sampler2D g_Texture2;
+varying vec4 v_TexCoord;
+void main(){
+  vec4 blurred = texture(g_Texture0, ApplyCompositeOffset(v_TexCoord.xy, vec2(4.0)));
+  vec4 result = ApplyComposite(texture(g_Texture2, v_TexCoord.xy), blurred);
+  gl_FragColor = vec4(ApplyBlending(BLENDMODE, result.rgb, blurred.rgb, blurred.a), result.a);
+}`;
+  const combos = { COMPOSITE: 2, BLENDMODE: 26, COMPOSITEMONO: 0, BLURALPHA: 1, MASK: 0 };
+  const result = compiler.compilePair('attribute vec3 a_Position; attribute vec2 a_TexCoord; varying vec4 v_TexCoord; void main(){v_TexCoord=a_TexCoord.xyxy;gl_Position=vec4(a_Position,1.0);}', source, { combos });
+  assert.equal(result.ok, true, result.error);
+  assert.match(result.fragment, /vec2 ApplyCompositeOffset\(/); assert.match(result.fragment, /vec4 ApplyComposite\(/); assert.match(result.fragment, /float coverage = original\.a/);
+  assert.match(result.fragment, /vec3 overlaid = mix\(low, high, step\(vec3\(0\.5\), destination\)\)/); assert.doesNotMatch(result.fragment, /Unsupported shader include/);
+});

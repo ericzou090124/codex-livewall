@@ -8,7 +8,7 @@
  * capability policy before the scheduler may call the wallpaper native.
  */
 export function sceneShaderCompiler() {
-  const BUILTIN_INCLUDES = new Set(['common.h', 'common_perspective.h', 'common_blending.h', 'common_blur.h', 'common_fragment.h']);
+  const BUILTIN_INCLUDES = new Set(['common.h', 'common_perspective.h', 'common_blending.h', 'common_blur.h', 'common_composite.h', 'common_fragment.h']);
 
   // Compatibility vocabulary used by author shaders.  These are original
   // implementations derived from the operations' documented meanings.
@@ -67,7 +67,38 @@ mat3 squareToQuad(vec2 p0, vec2 p1, vec2 p2, vec2 p3) {
 vec3 ApplyBlending(int mode, vec3 destination, vec3 source, float blend) {
   if (mode == 0 || mode == 31) return mix(destination, source, blend);
   if (mode == 9 || mode == 32) return min(destination + source * blend, vec3(1.0));
+  if (mode == 11) {
+    vec3 low = 2.0 * destination * source;
+    vec3 high = vec3(1.0) - 2.0 * (vec3(1.0) - destination) * (vec3(1.0) - source);
+    vec3 overlaid = mix(low, high, step(vec3(0.5), destination));
+    return mix(destination, overlaid, blend);
+  }
   return mix(destination, source, blend);
+}
+// Original implementation of the stock composite helper contract used by the
+// verified Blur configuration. The upstream header is not embedded in Scene
+// packages, so its helpers must exist independently in the renderer.
+vec2 ApplyCompositeOffset(vec2 uv, vec2 resolution) {
+  // The verified Blur configuration has a zero composite offset. Keep the
+  // resolution dependency explicit so shaders using this contract link.
+  return uv + vec2(0.0) * resolution;
+}
+vec4 ApplyComposite(vec4 original, vec4 blurred) {
+#ifdef COMPOSITE
+#if COMPOSITE == 2 && BLENDMODE == 26 && COMPOSITEMONO == 0 && BLURALPHA == 1
+  // "Under": place the full-opacity white-tinted blurred copy below the
+  // unblurred source. Compute coverage in premultiplied space, then return
+  // straight-alpha RGBA like the surrounding effect chain.
+  float coverage = original.a + blurred.a * (1.0 - original.a);
+  vec3 premultiplied = original.rgb * original.a + blurred.rgb * blurred.a * (1.0 - original.a);
+  return vec4(premultiplied / max(coverage, 0.000001), coverage);
+#else
+  // Other Blur composite modes remain outside the admitted capability set.
+  return original;
+#endif
+#else
+  return original;
+#endif
 }
 `;
 

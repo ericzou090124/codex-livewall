@@ -5,13 +5,14 @@ import { createSceneTextRuntime } from './scene-text.mjs';
 const utf8 = new TextDecoder('utf-8');
 const shaderCompiler = sceneShaderCompiler();
 const sceneText = createSceneTextRuntime();
+const PARTICLE_CAPACITY_BUDGET = 4224;
 
 // Family names whose shader semantics have been independently implemented and
 // exercised on device.  Matching a name is only the first gate; the exact
 // shader source and combo configuration must also pass the checks below.
-const VERIFIED_EFFECT_FAMILIES = new Set(['waterripple', 'foliagesway', 'clouds', 'opacity', 'waterwaves', 'pulse', 'shine', 'tint', 'shake', 'iris', 'swing', 'twirl', 'localcontrast', 'godrays', 'glitter', 'lightshafts', 'cursorripple']);
+const VERIFIED_EFFECT_FAMILIES = new Set(['waterripple', 'foliagesway', 'clouds', 'opacity', 'waterwaves', 'pulse', 'shine', 'tint', 'shake', 'iris', 'swing', 'twirl', 'localcontrast', 'godrays', 'glitter', 'lightshafts', 'cursorripple', 'blur']);
 
-function verifiedEffectCombos(family, combos) {
+function verifiedEffectCombos(family, combos, context = {}) {
   if (family === 'waterripple') return Number(combos.PERSPECTIVE) === 0 && Number(combos.SPECULAR) === 0;
   if (family === 'foliagesway') return Number(combos.MODE) === 0;
   if (family === 'clouds') return [0, 1].includes(Number(combos.PERSPECTIVE)) && Number(combos.SHADING) === 0 && Number(combos.WRITEALPHA) === 0 && Number(combos.BLENDMODE) === 0;
@@ -19,7 +20,10 @@ function verifiedEffectCombos(family, combos) {
   if (family === 'waterwaves') return Number(combos.PERSPECTIVE) === 0 && Number(combos.DUALWAVES) === 0;
   if (family === 'pulse') return Number(combos.AUDIOPROCESSING) === 0 && Number(combos.BLENDMODE) === 9 && Number(combos.PULSEALPHA) === 0 && Number(combos.PULSECOLOR) === 1;
   if (family === 'tint') return Number(combos.BLENDMODE) === 0;
-  if (family === 'shake') return Number(combos.AUDIOPROCESSING) === 0 && Number(combos.NOISE) === 0 && [0, 1].includes(Number(combos.DIRECTION)) && Number(combos.TIMEOFFSET) === 1 && Number(combos.MASK) === 0;
+  if (family === 'shake') {
+    const mask = Number(combos.MASK) || 0; const maskBound = typeof context.instance?.textures?.[3] === 'string' && context.instance.textures[3].length > 0;
+    return Number(combos.AUDIOPROCESSING) === 0 && Number(combos.NOISE) === 0 && [0, 1].includes(Number(combos.DIRECTION)) && Number(combos.TIMEOFFSET) === 1 && (mask === 0 || (mask === 1 && maskBound));
+  }
   if (family === 'iris') return Number(combos.BACKGROUND) === 0;
   if (family === 'swing') return Number(combos.DOUBLESIDED) === 0 && Number(combos.NOISE) === 0;
   if (family === 'twirl') return Number(combos.ELLIPTICAL) === 1 && Number(combos.NOISE) === 0 && Number(combos.REPEAT) === 1 && Number(combos.INNER) === 0;
@@ -27,8 +31,8 @@ function verifiedEffectCombos(family, combos) {
   if (family === 'glitter') return Object.keys(combos).length === 0 || (Number(combos.BLENDMODE) === 32 && Number(combos.MASK) === 1);
   if (family === 'godrays') {
     if (Object.hasOwn(combos, 'EDGES') || Object.hasOwn(combos, 'CASTER')) return Number(combos.CASTER) === 0 && Number(combos.SAMPLES) === 0;
-    if (Object.hasOwn(combos, 'KERNEL')) return Number(combos.KERNEL) === 1;
-    if (Object.hasOwn(combos, 'BLENDMODE') && Object.hasOwn(combos, 'COPYBG')) return Number(combos.BLENDMODE) === 9 && Number(combos.COPYBG) === 0;
+    if (Object.hasOwn(combos, 'KERNEL')) return [0, 1].includes(Number(combos.KERNEL));
+    if (Object.hasOwn(combos, 'BLENDMODE') && Object.hasOwn(combos, 'COPYBG')) return [9, 11].includes(Number(combos.BLENDMODE)) && Number(combos.COPYBG) === 0;
     return Number(combos.NOISE) === 1;
   }
   if (family === 'shine') {
@@ -48,13 +52,26 @@ function verifiedEffectCombos(family, combos) {
       if (rayMode === 0) return rendering === 0 || rendering === 1;
       return rayMode === 2 && corner === 1 && (rendering === 0 || rendering === 1);
     }
-    return rayMode === 0 && rendering === 0 && corner === 0;
+    return rayMode === 0 && [0, 1].includes(rendering) && corner === 0;
   }
   if (family === 'cursorripple') {
     const keys = Object.keys(combos).sort().join(',');
     if (keys === 'PERSPECTIVE') return Number(combos.PERSPECTIVE) === 1;
     if (keys === 'MASK,PERSPECTIVE,REFLECTION') return Number(combos.PERSPECTIVE) === 1 && Number(combos.REFLECTION) === 1 && Number(combos.MASK) === 0;
     if (keys === 'PERSPECTIVE,SHADING') return Number(combos.PERSPECTIVE) === 1 && Number(combos.SHADING) === 0;
+    return false;
+  }
+  if (family === 'blur') {
+    if (context.shader === 'effects/blur_downsample4') return Object.keys(combos).length === 0;
+    if (context.shader === 'effects/blur_gaussian') return Number(combos.KERNEL) === 2 && (combos.VERTICAL === undefined || [0, 1].includes(Number(combos.VERTICAL)));
+    if (context.shader === 'effects/blur_combine') {
+      if (Object.keys(combos).sort().join(',') !== 'BLENDMODE,BLURALPHA,COMPOSITE,COMPOSITEMONO,MASK') return false;
+      if (Number(combos.COMPOSITE) !== 2 || Number(combos.BLENDMODE) !== 26 || Number(combos.COMPOSITEMONO) !== 0 || Number(combos.BLURALPHA) !== 1 || Number(combos.MASK) !== 0) return false;
+      const values = context.instance?.constantshadervalues || {};
+      const vector = (value) => Array.isArray(value) ? value : String(value ?? '').trim().split(/[\s,]+/).filter(Boolean);
+      const alpha = Number(values.compositealpha); const color = vector(values.compositecolor).map(Number); const offset = vector(values.compositeoffset).map(Number);
+      return alpha === 1 && color.length === 3 && color.every((item) => item === 1) && offset.length === 2 && offset.every((item) => item === 0);
+    }
     return false;
   }
   return false;
@@ -74,6 +91,12 @@ function verifiedEffectStructure(family, definition) {
     return names(['_rt_EightBuffer1', '_rt_EightBuffer2']) && fbos.every((item) => item.format === 'rgba8888' && Number(item.fit) === 512 && !item.width && !item.height)
       && targets.join('|') === '_rt_EightBuffer1|_rt_EightBuffer2|'
       && bindings === '0:_rt_EightBuffer2|0:_rt_EightBuffer1|0:_rt_EightBuffer2,1:previous';
+  }
+  if (family === 'blur') {
+    const bindings = passes.map((pass) => (pass.bind || []).map((binding) => `${binding.index}:${binding.name}`).join(',')).join('|');
+    return names(['_rt_QuarterCompoBuffer1', '_rt_QuarterCompoBuffer2']) && fbos.every((item) => item.format === 'rgba_backbuffer' && Number(item.scale) === 4)
+      && targets.join('|') === '_rt_QuarterCompoBuffer1|_rt_QuarterCompoBuffer2|_rt_QuarterCompoBuffer1|'
+      && bindings === '0:previous|0:_rt_QuarterCompoBuffer1|0:_rt_QuarterCompoBuffer2|0:_rt_QuarterCompoBuffer1,2:previous';
   }
   return false;
 }
@@ -181,7 +204,7 @@ export function inspectScenePackage(file) {
             const resolveInclude = (name) => { const direct = readPackageEntry(pkg, name); if (direct) return utf8.decode(direct); const relative = `shaders/${name}`; const nested = readPackageEntry(pkg, relative); return nested ? utf8.decode(nested) : null; };
             const combos = shaderCompiler.resolveCombos(vertexSource, fragmentSource, materialPass, instance); const compiled = shaderCompiler.compilePair(vertexSource, fragmentSource, { combos, resolveInclude });
             if (!compiled.ok) { failEffect(label, `${shaderName}: ${compiled.error}`); familyFailed = true; break; }
-            if (!verifiedEffectCombos(family, compiled.combos)) { failEffect(label, `${family} uses an unverified shader configuration (${JSON.stringify(compiled.combos)})`); familyFailed = true; break; }
+            if (!verifiedEffectCombos(family, compiled.combos, { shader: shaderName, instance })) { failEffect(label, `${family} uses an unverified shader configuration (${JSON.stringify(compiled.combos)})`); familyFailed = true; break; }
             verifiedEffectPasses += 1;
           }
         }
@@ -236,7 +259,7 @@ export function inspectScenePackage(file) {
     if (otherObjects) blockers.push(`${otherObjects} layer(s) outside image/particle`);
     if (animatedModels) blockers.push(`${animatedModels} animated model layer(s)`);
     if (unsupportedRendererNames.size) blockers.push(`particle renderer ${[...unsupportedRendererNames].join('/')}`);
-    if (particleCapacity > 4096) blockers.push(`particle capacity ${particleCapacity} exceeds the 4096 stability budget`);
+    if (particleCapacity > PARTICLE_CAPACITY_BUDGET) blockers.push(`particle capacity ${particleCapacity} exceeds the ${PARTICLE_CAPACITY_BUDGET} stability budget`);
     if (unsupportedShaders.size) blockers.push(`shader ${[...unsupportedShaders].join(',')}`);
     if (!objects.length) blockers.push('no scene objects');
     const uniqueBlockers = [...new Set(blockers)];

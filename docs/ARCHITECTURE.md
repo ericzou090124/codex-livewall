@@ -1,5 +1,11 @@
 # Codex LiveWall v0.12.0 架构
 
+## v0.12.0 M7 效果准入与资源边界
+
+- GLSL 翻译器内置本项目独立编写的 `common_composite` 契约：已验证 Blur Under 在全透明度、白色和零偏移下以预乘覆盖率合成，其他模式保留在准入集合之外；`ApplyBlending` 增补 Overlay（模式 11）。翻译器仍不执行 `eval`，作者源码与着色器不被改写。
+- 静态分类器只匹配精确资源图：`blur` 必须使用两个 scale=4 的 RGBA FBO、previous/quarter-buffer 绑定和 KERNEL=2 可分离高斯；`shake MASK=1` 必须实际绑定槽位 3 的透明度贴图；`godrays` 13×13 与 `lightshafts` 非直绘渐变只在编译后的组合匹配时放行。
+- 粒子容量静态准入预算为 4224，运行时按包内各系统 `maxcount` 求和。4200 容量候选经 180 秒官方 WebGL2 采样后放行；6048/13568 仍被静态拒绝。GPU 软/硬 384/512 MiB、CPU 连续慢帧熔断和 60 FPS 目标均未改变。
+
 ## v0.12.0 粒子 Alpha fade 语义
 
 - `src/particle-math.mjs` 将 `alphafade.fadeintime` 解释为淡入完成位置、`fadeouttime` 解释为淡出开始位置，两者均为寿命比例而非秒。缺省为 0.5/0.5；淡出持续到归一化年龄 1 并归零。先前记录的 0.1/0.9 缺省值与多份公开格式实现及标准预设行为不符，已在 r2 后修正。

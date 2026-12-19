@@ -51,7 +51,8 @@ test('Scene classifier enforces particle capacity and the verified ropetrail sub
   ropeFiles['materials/p.json'] = { passes: [{ shader: 'genericparticle', textures: ['particle/halo'] }] };
   const rope = inspect(pkg(ropeFiles)); assert.equal(rope.support, 'native', rope.blockers.join('; ')); assert.equal(rope.features.ropeTrails, 1);
   const unsupported = structuredClone(ropeFiles); unsupported['particles/rope.json'].operator.push({ name: 'turbulence' }); const blockedRope = inspect(pkg(unsupported)); assert.equal(blockedRope.support, 'experimental'); assert.match(blockedRope.blockers.join(' '), /particle renderer ropetrail/);
-  const capacity = structuredClone(ropeFiles); capacity['particles/rope.json'].maxcount = 4097; const heavy = inspect(pkg(capacity)); assert.equal(heavy.support, 'experimental'); assert.equal(heavy.features.particleCapacity, 4097); assert.match(heavy.blockers.join(' '), /exceeds the 4096 stability budget/);
+  const within = structuredClone(ropeFiles); within['particles/rope.json'].renderer = [{ name: 'sprite' }]; within['particles/rope.json'].maxcount = 4200; const admitted = inspect(pkg(within)); assert.equal(admitted.support, 'native', admitted.blockers.join('; ')); assert.equal(admitted.features.particleCapacity, 4200);
+  const capacity = structuredClone(within); capacity['particles/rope.json'].maxcount = 4225; const heavy = inspect(pkg(capacity)); assert.equal(heavy.support, 'experimental'); assert.equal(heavy.features.particleCapacity, 4225); assert.match(heavy.blockers.join(' '), /exceeds the 4224 stability budget/);
 });
 
 function verifiedEffectFiles() {
@@ -67,6 +68,38 @@ test('Scene classifier admits only compiled effects with verified pass graphs', 
   const native = inspect(pkg(verifiedEffectFiles())); assert.equal(native.support, 'native'); assert.equal(native.playable, true); assert.equal(native.features.effects, 1); assert.equal(native.features.verifiedEffectPasses, 1); assert.deepEqual(native.blockers, []);
   const unknown = verifiedEffectFiles(); unknown['effects/opacity/effect.json'].replacementkey = 'xray'; const experimental = inspect(pkg(unknown)); assert.equal(experimental.support, 'experimental'); assert.match(experimental.blockers.join(' '), /xray shader family is not yet verified/);
   const target = verifiedEffectFiles(); target['effects/opacity/effect.json'].fbos = [{ name: '_rt_Test' }]; target['effects/opacity/effect.json'].passes[0].target = '_rt_Test'; const fbo = inspect(pkg(target)); assert.equal(fbo.support, 'experimental'); assert.match(fbo.blockers.join(' '), /verified implementation/);
+});
+
+function verifiedBlurFiles() {
+  const files = baseFiles({ effects: [{ file: 'effects/blur/effect.json', visible: true, passes: [{}, { combos: { KERNEL: 2 } }, { combos: { KERNEL: 2, VERTICAL: 1 } }, { combos: { COMPOSITE: 2, BLENDMODE: 26 }, constantshadervalues: { compositealpha: 1, compositecolor: '1 1 1', compositeoffset: '0 0' } }] }] });
+  files['effects/blur/effect.json'] = { replacementkey: 'blur', fbos: [{ name: '_rt_QuarterCompoBuffer1', scale: 4, format: 'rgba_backbuffer' }, { name: '_rt_QuarterCompoBuffer2', scale: 4, format: 'rgba_backbuffer' }], passes: [
+    { material: 'materials/effects/blur_downsample4.json', target: '_rt_QuarterCompoBuffer1', bind: [{ name: 'previous', index: 0 }] },
+    { material: 'materials/effects/blur_gaussian_x.json', target: '_rt_QuarterCompoBuffer2', bind: [{ name: '_rt_QuarterCompoBuffer1', index: 0 }] },
+    { material: 'materials/effects/blur_gaussian_y.json', target: '_rt_QuarterCompoBuffer1', bind: [{ name: '_rt_QuarterCompoBuffer2', index: 0 }] },
+    { material: 'materials/effects/blur_combine.json', bind: [{ name: '_rt_QuarterCompoBuffer1', index: 0 }, { name: 'previous', index: 2 }] },
+  ] };
+  for (const name of ['blur_downsample4', 'blur_gaussian_x', 'blur_gaussian_y', 'blur_combine']) files[`materials/effects/${name}.json`] = { passes: [{ shader: `effects/${name.replace('_x', '').replace('_y', '')}`, combos: name === 'blur_gaussian_y' ? { VERTICAL: 1 } : undefined }] };
+  const vertex = 'attribute vec3 a_Position; attribute vec2 a_TexCoord; varying vec2 v_TexCoord; void main(){v_TexCoord=a_TexCoord;gl_Position=vec4(a_Position,1.0);}';
+  files['shaders/effects/blur_downsample4.vert'] = vertex; files['shaders/effects/blur_downsample4.frag'] = 'uniform sampler2D g_Texture0; varying vec2 v_TexCoord; void main(){gl_FragColor=texture(g_Texture0,v_TexCoord);}';
+  files['shaders/effects/blur_gaussian.vert'] = '// [COMBO] {"combo":"KERNEL","default":0}\n' + vertex; files['shaders/effects/blur_gaussian.frag'] = '#include "common_blur.h"\nuniform sampler2D g_Texture0; varying vec2 v_TexCoord; void main(){gl_FragColor=texture(g_Texture0,v_TexCoord);}';
+  files['shaders/effects/blur_combine.vert'] = vertex; files['shaders/effects/blur_combine.frag'] = '// [COMBO] {"combo":"COMPOSITE","default":2}\n// [COMBO] {"combo":"BLENDMODE","default":26}\n// [COMBO] {"combo":"COMPOSITEMONO","default":0}\n// [COMBO] {"combo":"BLURALPHA","default":1}\n#include "common_composite.h"\nuniform sampler2D g_Texture0;\nuniform sampler2D g_Texture1; // {"combo":"MASK","mode":"opacitymask"}\nuniform sampler2D g_Texture2; varying vec2 v_TexCoord; void main(){gl_FragColor=ApplyComposite(texture(g_Texture2,v_TexCoord),texture(g_Texture0,v_TexCoord));}';
+  return files;
+}
+
+test('Scene classifier admits only the verified under-composited quarter-resolution blur graph', () => {
+  const files = verifiedBlurFiles(); const native = inspect(pkg(files)); assert.equal(native.support, 'native', native.blockers.join('; ')); assert.equal(native.features.verifiedEffectPasses, 4); assert.equal(native.features.verifiedFramebuffers, 2);
+  const tinted = structuredClone(files); tinted['scene.json'].objects[0].effects[0].passes[3].constantshadervalues.compositealpha = 0.5; const alpha = inspect(pkg(tinted)); assert.equal(alpha.support, 'experimental'); assert.match(alpha.blockers.join(' '), /blur uses an unverified shader configuration/);
+  const wrongBind = structuredClone(files); wrongBind['effects/blur/effect.json'].passes[2].bind[0].name = 'previous'; const bind = inspect(pkg(wrongBind)); assert.equal(bind.support, 'experimental'); assert.match(bind.blockers.join(' '), /effect pass graph/);
+});
+
+test('Scene classifier admits direction-masked shake when the opacity texture is bound', () => {
+  const files = baseFiles({ effects: [{ file: 'effects/shake/effect.json', visible: true, passes: [{ combos: { DIRECTION: 1 }, textures: [null, 'masks/direction.tex', null, 'masks/opacity.tex'] }] }] });
+  files['effects/shake/effect.json'] = { replacementkey: 'shake', passes: [{ material: 'materials/effects/shake.json' }] };
+  files['materials/effects/shake.json'] = { passes: [{ shader: 'effects/shake' }] };
+  files['shaders/effects/shake.vert'] = '// [COMBO] {"combo":"AUDIOPROCESSING","default":0}\nattribute vec3 a_Position; void main(){gl_Position=vec4(a_Position,1.0);}';
+  files['shaders/effects/shake.frag'] = '// [COMBO] {"combo":"NOISE","default":0}\n// [COMBO] {"combo":"DIRECTION","default":0}\nuniform sampler2D g_Texture0;\nuniform sampler2D g_Texture1; // {"mode":"flowmask","default":"util/noflow"}\nuniform sampler2D g_Texture2; // {"mode":"opacitymask","default":"util/black","combo":"TIMEOFFSET"}\nuniform sampler2D g_Texture3; // {"mode":"opacitymask","combo":"MASK"}\nvoid main(){gl_FragColor=texture(g_Texture0,vec2(0.5));}';
+  const masked = inspect(pkg(files)); assert.equal(masked.support, 'native', masked.blockers.join('; '));
+  const missingMask = structuredClone(files); missingMask['scene.json'].objects[0].effects[0].passes[0].textures[3] = null; const unmasked = inspect(pkg(missingMask)); assert.equal(unmasked.support, 'native', unmasked.blockers.join('; '));
 });
 
 function verifiedCursorFiles() {
