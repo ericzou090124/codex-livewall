@@ -13,7 +13,7 @@ const row = (cells) => `| ${cells.map((cell) => String(cell).replace(/\|/g, '\\|
 const header = (labels) => [row(labels), row(labels.map(() => '---'))];
 
 const lines = [
-  '# Codex LiveWall v0.7.0 兼容性矩阵',
+  '# Codex LiveWall v0.8.0 兼容性矩阵',
   '',
   '> 由 `node scripts/report-compatibility.mjs` 从本机只读扫描生成；不会上传或修改工坊文件。原生项目才进入选择、轮换与预热。实验性项目保留在库中用于透明诊断，不执行近似回退。',
   '',
@@ -55,7 +55,7 @@ const lines = [
   '| --- | --- | --- |',
   '| 3656628849 | `cursorripple` 3 pass（apply force → simulate → combine，双 512×327 持久反馈目标）→ `godrays` 5 pass；官方 Codex 渲染器实时 WebGL2 | 约 215–240 回调 FPS，8 个效果 pass，`issues=[]`；静置时两个反馈目标全零；指针路径后 `_rt_EightBuffer2` 从零升到 111,011 个非零字节、52,992 个非零像素（峰值 234/255），180 ms 后仍有 144,116 个非零字节、74,986 个非零像素；静止点击脉冲也产生非零力场；画布截图可见脸部/眼睛周围的折射水波，释放后自然衰减 |',
   '',
-  '## v0.7.0 shape:quad / 父子变换实机证据',
+  '## v0.7.0 shape:quad / 父子变换实机证据（历史）',
   '',
   '| Workshop ID | 本轮验证路径 | 观察 |',
   '| --- | --- | --- |',

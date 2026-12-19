@@ -5,13 +5,18 @@
  * has no imports: all resources arrive as immutable bytes and are decoded in
  * the Codex renderer, where Chromium provides the GPU and image codecs.
  */
-export function installSceneRuntime(createShaderCompiler) {
+export function installSceneRuntime(createShaderCompiler, createTextRuntime) {
   const KEY = '__CODEX_LIVEWALL_SCENE__';
   const GL = WebGL2RenderingContext;
   const shaderCompiler = typeof createShaderCompiler === 'function' ? createShaderCompiler() : null;
+  const textRuntime = typeof createTextRuntime === 'function' ? createTextRuntime() : null;
   // Wallpaper Engine samples Scene pointer feedback at 60 Hz. Keeping that
   // cadence avoids frame-rate dependent pointer deltas and shader decay.
   const POINTER_SAMPLE_SECONDS = 1 / 60;
+  // Stability-first resource policy.  The controller passes the same values
+  // through mount options; these fallbacks keep standalone probes bounded.
+  const MIB = 1024 * 1024;
+  const RESOURCE_DEFAULTS = Object.freeze({ targetFps: 60, frameBudgetMs: 1000 / 60, gpuSoftBytes: 384 * MIB, gpuHardBytes: 512 * MIB, maxSlowFrames: 12 });
 
   function text(bytes) {
     return new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
@@ -120,6 +125,8 @@ export function installSceneRuntime(createShaderCompiler) {
       this.library = new Map();
       this.players = new Map();
       this.uploads = new Map();
+      this.libraryBytes = 0;
+      this.evictions = 0;
     }
 
     receiveStart(id, expectedBytes) { this.uploads.set(String(id), { expected: Number(expectedBytes), parts: [] }); return true; }
@@ -140,22 +147,36 @@ export function installSceneRuntime(createShaderCompiler) {
       if (total !== upload.expected) throw new Error(`Scene package size mismatch: ${total} != ${upload.expected}`);
       const bytes = new Uint8Array(total); let offset = 0; for (const part of upload.parts) { bytes.set(part, offset); offset += part.length; }
       const parsed = parsePackage(bytes);
-      this.library.set(key, { ...parsed, options });
+      const previous = this.library.get(key); if (previous) this.libraryBytes -= Number(previous.packageBytes) || 0;
+      this.library.set(key, { ...parsed, options, packageBytes: total }); this.libraryBytes += total;
       return { id: key, version: parsed.version, entries: parsed.entries.size, bytes: total };
     }
 
-    discard(id) { return this.library.delete(String(id)); }
+    discard(id) {
+      const key = String(id); const removed = this.library.delete(key);
+      if (removed) { this.evictions += 1; const player = this.players.get(key); if (player) { player.destroy(); this.players.delete(key); } }
+      this.libraryBytes = [...this.library.values()].reduce((sum, item) => sum + (Number(item.packageBytes) || 0), 0);
+      return removed;
+    }
 
     async mount(id, canvas, options = {}) {
       const key = String(id); const pkg = this.library.get(key);
       if (!pkg) throw new Error(`Scene package ${id} is not loaded`);
       const player = new ScenePlayer(pkg, canvas, options);
-      await player.init();
+      try { await player.init(); } catch (error) { try { player.destroy(); } catch {} throw error; }
+      player.onDestroy = () => { if (this.players.get(key) === player) this.players.delete(key); };
       this.players.get(key)?.destroy(); this.players.set(key, player);
       return player.status();
     }
 
     player(id) { return this.players.get(String(id)) || null; }
+
+    status() {
+      return {
+        libraryIds: [...this.library.keys()], libraryBytes: this.libraryBytes, uploads: this.uploads.size, evictions: this.evictions,
+        players: [...this.players.values()].map((player) => player.status()),
+      };
+    }
   }
 
   class ScenePlayer {
@@ -174,9 +195,65 @@ export function installSceneRuntime(createShaderCompiler) {
       this.pointer = { x: 0.5, y: 0.5, lastX: 0.5, lastY: 0.5, held: false, pressed: false };
       this.pointerListeners = null;
       this.ambientSource = null; this.ambientTargets = null; this.ambientSignature = null; this.ambientProgram = null; this.ambientBuffer = null;
+      const limits = options.resourceLimits && typeof options.resourceLimits === 'object' ? options.resourceLimits : {};
+      this.limits = {
+        targetFps: Math.max(1, Math.min(RESOURCE_DEFAULTS.targetFps, Number(limits.targetFps) || RESOURCE_DEFAULTS.targetFps)),
+        frameBudgetMs: Math.max(4, Number(limits.frameBudgetMs) || RESOURCE_DEFAULTS.frameBudgetMs),
+        gpuSoftBytes: Math.max(1, Number(limits.gpuSoftBytes) || RESOURCE_DEFAULTS.gpuSoftBytes),
+        gpuHardBytes: Math.max(1, Number(limits.gpuHardBytes) || RESOURCE_DEFAULTS.gpuHardBytes),
+        maxSlowFrames: Math.max(1, Number(limits.maxSlowFrames) || RESOURCE_DEFAULTS.maxSlowFrames),
+      };
+      this.frameIntervalMs = 1000 / this.limits.targetFps;
+      this.nextFrameAt = 0; this.lastDrawAt = 0; this.framesSkipped = 0; this.totalDrawFrames = 0;
+      this.cpuFrameMs = 0; this.maxCpuFrameMs = 0; this.slowFrames = 0; this.slowStreak = 0; this.overBudget = false;
+      this.gpuAllocations = new Map(); this.gpuBytes = 0; this.gpuPeakBytes = 0; this.gpuPressure = 'normal'; this.memoryError = null; this.destroyed = false;
+      this.fonts = new Map(); this.fontFaces = []; this.textLayers = 0; this.textUpdates = 0;
     }
 
     entry(name) { return this.pkg.entries.get(name) || null; }
+
+    updateGpuPressure() {
+      this.gpuPressure = this.gpuBytes > this.limits.gpuHardBytes ? 'hard' : this.gpuBytes >= this.limits.gpuSoftBytes ? 'soft' : 'normal';
+      return this.gpuPressure;
+    }
+
+    trackTexture(texture, bytes, kind = 'texture') {
+      const size = Math.max(0, Math.ceil(Number(bytes) || 0));
+      if (!texture || !size) return texture;
+      if (this.destroyed) { try { this.gl.deleteTexture(texture); } catch {} throw new Error('Scene player was destroyed during texture allocation'); }
+      const previous = Number(this.gpuAllocations.get(texture)) || 0;
+      const projected = this.gpuBytes - previous + size;
+      if (projected > this.limits.gpuHardBytes) {
+        this.memoryError = new Error(`GPU budget exceeded: ${(projected / MIB).toFixed(1)} MiB > ${(this.limits.gpuHardBytes / MIB).toFixed(0)} MiB while allocating ${kind}`);
+        this.lastError = this.memoryError.message; this.gpuPressure = 'hard';
+        try { this.gl.deleteTexture(texture); } catch {}
+        throw this.memoryError;
+      }
+      this.gpuBytes = projected; this.gpuAllocations.set(texture, size); this.gpuPeakBytes = Math.max(this.gpuPeakBytes, projected); this.updateGpuPressure();
+      return texture;
+    }
+
+    releaseTexture(texture) {
+      const size = Number(this.gpuAllocations.get(texture)) || 0;
+      try { if (texture && this.gl) this.gl.deleteTexture(texture); } catch {}
+      if (this.gpuAllocations.delete(texture)) this.gpuBytes = Math.max(0, this.gpuBytes - size);
+      this.updateGpuPressure();
+    }
+
+    memoryStatus() {
+      return {
+        gpuEstimatedBytes: this.gpuBytes, gpuPeakBytes: this.gpuPeakBytes, gpuSoftBytes: this.limits.gpuSoftBytes, gpuHardBytes: this.limits.gpuHardBytes,
+        gpuPressure: this.gpuPressure, trackedAllocations: this.gpuAllocations.size, textures: this.textures.size, renderTargets: this.renderTargets.size,
+      };
+    }
+
+    governanceStatus() {
+      return {
+        targetFps: this.limits.targetFps, frameBudgetMs: this.limits.frameBudgetMs, cpuFrameMs: Math.round(this.cpuFrameMs * 100) / 100,
+        maxCpuFrameMs: Math.round(this.maxCpuFrameMs * 100) / 100, slowFrames: this.slowFrames, slowStreak: this.slowStreak, maxSlowFrames: this.limits.maxSlowFrames,
+        overBudget: this.overBudget, framesDrawn: this.totalDrawFrames, framesSkipped: this.framesSkipped,
+      };
+    }
 
     async init() {
       const sceneBytes = this.entry('scene.json');
@@ -251,6 +328,9 @@ export function installSceneRuntime(createShaderCompiler) {
           catch (error) { const message = String(error?.message || error); this.prepareIssues.push(`${object.name || index}: ${message}`); this.options.onLayerError?.(message, object.name || index); }
         } else if (object.shape !== undefined) {
           try { await this.prepareShapeLayer(object, index); }
+          catch (error) { const message = String(error?.message || error); this.prepareIssues.push(`${object.name || index}: ${message}`); this.options.onLayerError?.(message, object.name || index); }
+        } else if (Object.hasOwn(object, 'text')) {
+          try { await this.prepareTextLayer(object, index); }
           catch (error) { const message = String(error?.message || error); this.prepareIssues.push(`${object.name || index}: ${message}`); this.options.onLayerError?.(message, object.name || index); }
         }
       }
@@ -332,6 +412,7 @@ void main(){
       if (!this.ambientProgram) this.ambientProgram = this.buildAmbientProgram();
       if (this.ambientTargets) for (const target of this.ambientTargets) this.deleteRenderTarget(target);
       const targetWidth = Math.max(1, Math.ceil(width / 4)); const targetHeight = Math.max(1, Math.ceil(height / 4));
+      if (this.gpuBytes + targetWidth * targetHeight * 8 > this.limits.gpuSoftBytes) { this.updateGpuPressure(); return null; }
       const [first, second] = [this.createRenderTarget(targetWidth, targetHeight), this.createRenderTarget(targetWidth, targetHeight)]; this.ambientTargets = [first, second]; this.ambientSignature = signature;
       if (!this.ambientBuffer) this.ambientBuffer = gl.createBuffer(); if (!this.ambientQuadBuffer) { this.ambientQuadBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.ambientQuadBuffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, -1, 1, 0, 1, 1, -1, 1, 0, 1, 1, 1, 1]), gl.STATIC_DRAW); }
       const vertices = Float32Array.from(this.worldVertices(source.object, source.width, source.height, 'cover')); for (let index = 1; index < vertices.length; index += 4) vertices[index] = -vertices[index];
@@ -434,6 +515,7 @@ void main(){
         width = 256; height = 256; canvas.width = width; canvas.height = height; const image = g.createImageData(width, height);
         for (let index = 0; index < image.data.length; index += 1) image.data[index] = Math.floor(random() * 256);
         g.putImageData(image, 0, 0); const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+        this.trackTexture(texture, width * height * 4, 'procedural-white-noise');
         return { texture, width, height, procedural: true, role: 'procedural-white-noise' };
       }
       if (/noise|clouds?_256|util[\\/]clouds/.test(lower)) {
@@ -448,6 +530,7 @@ void main(){
           else { image.data[index] = Math.round(255 * fractal(u, v, 4, 4, 11)); image.data[index + 1] = Math.round(255 * fractal(u, v, 4, 4, 47)); image.data[index + 2] = Math.round(255 * fractal(u, v, 4, 4, 83)); image.data[index + 3] = 255; }
         }
         g.putImageData(image, 0, 0); const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+        this.trackTexture(texture, Math.ceil(width * height * 4 * 4 / 3), isCloud ? 'procedural-cloud-density-mips' : 'procedural-effect-noise-mips');
         return { texture, width, height, procedural: true, role: isCloud ? 'procedural-cloud-density' : 'procedural-effect-noise' };
       }
       g.save(); g.translate(width / 2, height / 2);
@@ -467,6 +550,7 @@ void main(){
         const grad = g.createRadialGradient(0, 0, 0, 0, 0, 56); grad.addColorStop(0, 'rgba(255,255,255,.98)'); grad.addColorStop(0.24, 'rgba(255,255,255,.72)'); grad.addColorStop(0.58, 'rgba(255,255,255,.15)'); grad.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = grad; g.beginPath(); g.arc(0, 0, 56, 0, Math.PI * 2); g.fill();
       }
       g.restore(); const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.trackTexture(texture, width * height * 4, 'procedural-sprite');
       return { texture, width, height, procedural: true, role: lower };
     }
 
@@ -485,6 +569,7 @@ void main(){
         for (let y = 0; y < height; y += 1) { const index = (y * width + x) * 4; image.data[index] = rgb[0]; image.data[index + 1] = rgb[1]; image.data[index + 2] = rgb[2]; image.data[index + 3] = 255; }
       }
       context.putImageData(image, 0, 0); const gl = this.gl; const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.trackTexture(texture, width * height * 4, 'procedural-gradient');
       const role = /ice|frost/.test(name) ? 'ice' : /fire|flame|sunset/.test(name) ? 'fire' : 'iridescent'; return { texture, width, height, procedural: true, role: `procedural-${role}-gradient` };
     }
 
@@ -497,20 +582,20 @@ void main(){
         const blob = new Blob([info.pixels], { type: 'video/mp4' }); const url = URL.createObjectURL(blob); const video = document.createElement('video'); video.muted = true; video.loop = true; video.playsInline = true; video.preload = 'auto'; video.src = url;
         await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('Video texture did not become ready')), 20000); video.addEventListener('loadeddata', () => { clearTimeout(timer); resolve(); }, { once: true }); video.addEventListener('error', () => { clearTimeout(timer); reject(new Error('Video texture decode failed')); }, { once: true }); });
         await video.play(); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
-        const item = { texture, width: info.width, height: info.height, info, video, url }; this.videos.add(item); return item;
+        const item = { texture, width: info.width, height: info.height, info, video, url }; this.videos.add(item); this.trackTexture(texture, info.width * info.height * 4, 'scene-video-texture'); return item;
       }
       if ((info.freeImage === 2 || info.freeImage === 13) && info.format === 0) {
         const mime = info.freeImage === 13 ? 'image/png' : 'image/jpeg'; const blob = new Blob([info.pixels], { type: mime }); let bitmap;
         try { bitmap = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); } catch { bitmap = await createImageBitmap(blob); }
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap); const width = bitmap.width; const height = bitmap.height; bitmap.close(); return { texture, width, height, info };
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap); const width = bitmap.width; const height = bitmap.height; bitmap.close(); this.trackTexture(texture, width * height * 4, 'scene-image-rgba'); return { texture, width, height, info };
       }
       const { format, width, height, pixels } = info;
-      if (format === 0) { if (pixels.length < width * height * 4) throw new Error(`RGBA texture is short: ${name}`); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels.subarray(0, width * height * 4)); return { texture, width, height, info }; }
-      if (format === 8) { if (pixels.length < width * height * 2) throw new Error(`RG texture is short: ${name}`); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, width, height, 0, gl.RG, gl.UNSIGNED_BYTE, pixels.subarray(0, width * height * 2)); return { texture, width, height, info }; }
-      if (format === 9) { if (pixels.length < width * height) throw new Error(`R8 texture is short: ${name}`); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, pixels.subarray(0, width * height)); return { texture, width, height, info }; }
+      if (format === 0) { if (pixels.length < width * height * 4) throw new Error(`RGBA texture is short: ${name}`); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels.subarray(0, width * height * 4)); this.trackTexture(texture, width * height * 4, 'scene-image-rgba'); return { texture, width, height, info }; }
+      if (format === 8) { if (pixels.length < width * height * 2) throw new Error(`RG texture is short: ${name}`); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, width, height, 0, gl.RG, gl.UNSIGNED_BYTE, pixels.subarray(0, width * height * 2)); this.trackTexture(texture, width * height * 2, 'scene-image-rg'); return { texture, width, height, info }; }
+      if (format === 9) { if (pixels.length < width * height) throw new Error(`R8 texture is short: ${name}`); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, pixels.subarray(0, width * height)); this.trackTexture(texture, width * height, 'scene-image-r8'); return { texture, width, height, info }; }
       if ((format === 4 || format === 6 || format === 7) && this.ext.dxt) {
         const block = format === 7 ? 8 : 16; const expected = Math.ceil(width / 4) * Math.ceil(height / 4) * block; if (pixels.length < expected) throw new Error(`Compressed texture is short: ${name}`);
-        const internal = format === 4 ? 0x83F3 : format === 6 ? 0x83F2 : 0x83F1; gl.compressedTexImage2D(gl.TEXTURE_2D, 0, internal, width, height, 0, pixels.subarray(0, expected)); return { texture, width, height, info };
+        const internal = format === 4 ? 0x83F3 : format === 6 ? 0x83F2 : 0x83F1; gl.compressedTexImage2D(gl.TEXTURE_2D, 0, internal, width, height, 0, pixels.subarray(0, expected)); this.trackTexture(texture, expected, 'scene-image-compressed'); return { texture, width, height, info };
       }
       gl.deleteTexture(texture); throw new Error(`Texture format ${format} is unsupported for ${name}`);
     }
@@ -611,11 +696,58 @@ void main(){
       }
       if (!this.ambientSource && prepared.length) { const source = prepared[0]; this.ambientSource = { object, width: source.width, height: source.height, program: source.program, texture: source.texture }; }
       if (effects.length) {
-        if (prepared.length !== 1) throw new Error(`effect chain ${effects.length} reference(s) requires exactly one base material pass; found ${prepared.length}`);
+        if (prepared.length < 1 || prepared.length > 4) throw new Error(`effect chain ${effects.length} reference(s) requires 1..4 base material passes; found ${prepared.length}`);
         const effectPasses = await this.prepareEffects(object, effects);
         if (effectPasses.length) { this.layers.push({ type: 'image', object, index, passes: prepared, effects: effectPasses }); return; }
       }
       if (prepared.length) this.layers.push({ type: 'image', object, index, passes: prepared });
+    }
+
+    async loadTextFont(path) {
+      if (this.fonts.has(path)) return this.fonts.get(path);
+      const bytes = this.entry(path); if (!bytes) throw new Error(`Embedded font is missing: ${path}`);
+      let hash = 2166136261; for (let i = 0; i < path.length; i += 1) { hash ^= path.charCodeAt(i); hash = Math.imul(hash, 16777619) >>> 0; }
+      const family = `LiveWallFont_${hash}`;
+      if (typeof FontFace === 'function' && document.fonts?.add) {
+        const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        const face = new FontFace(family, copy); await face.load(); document.fonts.add(face); this.fontFaces.push(face);
+      }
+      this.fonts.set(path, family); return family;
+    }
+
+    async prepareTextLayer(object, index) {
+      if (!textRuntime) throw new Error('Restricted SceneScript runtime is unavailable');
+      const profile = textRuntime.analyze(object.text?.script); if (!profile) throw new Error('SceneScript is outside the verified clock/calendar subset');
+      if (object.opaquebackground === true || object.limitrows === true || object.limitwidth === true || object.limituseellipsis === true || object.blockalign === true) throw new Error('Advanced text layout is not verified');
+      const family = await this.loadTextFont(object.font); const size = this.vec(object.size, [256, 128]); const width = Math.max(1, Math.min(4096, Math.ceil(size[0] || 256))); const height = Math.max(1, Math.min(4096, Math.ceil(size[1] || 128)));
+      const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height; const context = canvas.getContext('2d'); if (!context) throw new Error('2D canvas is unavailable for text layer');
+      const gl = this.gl; const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      this.trackTexture(texture, width * height * 4, 'text-atlas');
+      const effects = (Array.isArray(object.effects) ? object.effects : []).filter((effect) => effect && this.isVisible(effect.visible)); let blurRadius = 0;
+      for (const effect of effects) { const definition = this.materialFor(effect.file); if (definition.replacementkey !== 'blur_precise') throw new Error(`Unsupported text effect: ${definition.replacementkey || effect.file}`); const values = effect.passes?.[0]?.constantshadervalues?.scale; const scale = Number(String(values || '').trim().split(/\s+/)[0]); if (!Number.isFinite(scale) || scale < 0.01 || scale > 2) throw new Error('Text blur scale is outside 0.01..2'); blurRadius = scale; }
+      const program = await this.shaderFor('genericimage2'); const layer = { type: 'text', object, index, profile, family, canvas, context, texture, width, height, program, vertices: this.worldVertices(object, width, height), blurRadius, lastText: null, lastCheck: 0 };
+      this.renderTextLayer(layer, new Date()); this.layers.push(layer); this.textLayers += 1;
+    }
+
+    renderTextLayer(layer, date) {
+      const value = textRuntime.evaluate(layer.object.text, date); if (value == null) throw new Error('Text script is outside the verified subset');
+      if (value === layer.lastText) return false;
+      const { context: ctx, canvas, object, width, height } = layer; ctx.save(); ctx.clearRect(0, 0, width, height); ctx.imageSmoothingEnabled = true; ctx.filter = layer.blurRadius > 0 ? `blur(${layer.blurRadius}px)` : 'none';
+      const points = Math.max(1, Number(object.pointsize) || 32); const padding = this.vec(object.padding, [32, 32]); const align = String(object.horizontalalign || 'center').toLowerCase(); const x = align === 'left' ? (padding[0] || 0) : align === 'right' ? width - (padding[0] || 0) : width / 2;
+      ctx.font = `${points}px "${layer.family}"`; ctx.fillStyle = '#ffffff'; ctx.textAlign = align === 'left' || align === 'right' ? align : 'center'; ctx.textBaseline = 'middle';
+      const lines = String(value).split('\n'); const lineHeight = points * 1.16; const startY = height / 2 - (lines.length - 1) * lineHeight / 2; for (let i = 0; i < lines.length; i += 1) ctx.fillText(lines[i], x, startY + i * lineHeight);
+      ctx.restore(); const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, layer.texture); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+      layer.lastText = value; this.textUpdates += 1; return true;
+    }
+
+    updateTextLayer(layer, now) {
+      if (now - layer.lastCheck < 200) return; layer.lastCheck = now; try { this.renderTextLayer(layer, new Date()); } catch (error) { this.lastError = String(error?.message || error); }
+    }
+
+    drawTextLayer(layer, now) {
+      this.updateTextLayer(layer, now); const gl = this.gl; const program = layer.program; const color = this.vec(layer.object.color, [1, 1, 1]); const alpha = (Number.isFinite(Number(layer.object.alpha)) ? Number(layer.object.alpha) : 1) * (Number.isFinite(Number(layer.object.brightness)) ? Number(layer.object.brightness) : 1);
+      gl.useProgram(program.program); if (!this.vertexBuffer) this.vertexBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(layer.vertices), gl.DYNAMIC_DRAW);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, layer.texture); gl.uniform1i(program.uTexture, 0); gl.uniform4f(program.uColor, color[0] ?? 1, color[1] ?? 1, color[2] ?? 1, 1); gl.uniform1f(program.uAlpha, alpha); gl.uniform1f(program.uFeather, 0); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
     async prepareShapeLayer(object, index) {
@@ -765,10 +897,11 @@ void main(){
       const gl = this.gl; const channels = format === 'r8' ? [gl.R8, gl.RED] : format === 'rg88' ? [gl.RG8, gl.RG] : [gl.RGBA8, gl.RGBA]; const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, channels[0], width, height, 0, channels[1], gl.UNSIGNED_BYTE, null);
       const framebuffer = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0); const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       if (status !== gl.FRAMEBUFFER_COMPLETE) { gl.deleteFramebuffer(framebuffer); gl.deleteTexture(texture); throw new Error(`Scene effect framebuffer is incomplete: 0x${status.toString(16)}`); }
+      try { this.trackTexture(texture, width * height * (format === 'r8' ? 1 : format === 'rg88' ? 2 : 4), `render-target-${format}`); } catch (error) { try { gl.deleteFramebuffer(framebuffer); } catch {} throw error; }
       const target = { texture, framebuffer, width, height, format }; this.renderTargets.add(target); return target;
     }
 
-    deleteRenderTarget(target) { if (!target) return; try { this.gl.deleteFramebuffer(target.framebuffer); this.gl.deleteTexture(target.texture); } catch {} this.renderTargets.delete(target); }
+    deleteRenderTarget(target) { if (!target) return; try { this.gl.deleteFramebuffer(target.framebuffer); this.releaseTexture(target.texture); } catch {} this.renderTargets.delete(target); }
 
     ensureRenderTargets(layer, width, height) {
       if (layer.targets && layer.targets[0].width === width && layer.targets[0].height === height) return;
@@ -856,12 +989,16 @@ void main(){
     }
 
     drawEffectChainLayer(layer, time) {
-      const gl = this.gl; const width = this.canvas.width; const height = this.canvas.height; this.ensureRenderTargets(layer, width, height); const [first, second] = layer.targets; const base = layer.passes[0];
+      const gl = this.gl; const width = this.canvas.width; const height = this.canvas.height; this.ensureRenderTargets(layer, width, height); const [first, second] = layer.targets;
       gl.bindFramebuffer(gl.FRAMEBUFFER, first.framebuffer); gl.viewport(0, 0, width, height); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.disable(gl.BLEND); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.useProgram(base.program.program); if (!this.vertexBuffer) this.vertexBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
-      const vertices = new Float32Array(base.vertices.length); for (let index = 0; index < base.vertices.length; index += 4) { vertices[index] = base.vertices[index]; vertices[index + 1] = -base.vertices[index + 1]; vertices[index + 2] = base.vertices[index + 2]; vertices[index + 3] = base.vertices[index + 3]; }
-      gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW); const tint = this.vec(layer.object.color, [1, 1, 1]); const alpha = (Number.isFinite(Number(layer.object.alpha)) ? Number(layer.object.alpha) : 1) * (Number.isFinite(Number(layer.object.brightness)) ? Number(layer.object.brightness) : 1);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, base.texture.texture); gl.uniform1i(base.program.uTexture, 0); gl.uniform4f(base.program.uColor, tint[0] ?? 1, tint[1] ?? 1, tint[2] ?? 1, 1); gl.uniform1f(base.program.uAlpha, alpha); gl.uniform1f(base.program.uFeather, this.ambientTargets ? 0.055 : 0); gl.drawArrays(gl.TRIANGLES, 0, 6);
+      if (!this.vertexBuffer) this.vertexBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
+      const tint = this.vec(layer.object.color, [1, 1, 1]); const alpha = (Number.isFinite(Number(layer.object.alpha)) ? Number(layer.object.alpha) : 1) * (Number.isFinite(Number(layer.object.brightness)) ? Number(layer.object.brightness) : 1);
+      for (let passIndex = 0; passIndex < layer.passes.length; passIndex += 1) {
+        const item = layer.passes[passIndex]; gl.useProgram(item.program.program); const vertices = new Float32Array(item.vertices.length); for (let index = 0; index < item.vertices.length; index += 4) { vertices[index] = item.vertices[index]; vertices[index + 1] = -item.vertices[index + 1]; vertices[index + 2] = item.vertices[index + 2]; vertices[index + 3] = item.vertices[index + 3]; }
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, item.texture.texture); gl.uniform1i(item.program.uTexture, 0); gl.uniform4f(item.program.uColor, tint[0] ?? 1, tint[1] ?? 1, tint[2] ?? 1, 1); gl.uniform1f(item.program.uAlpha, alpha); gl.uniform1f(item.program.uFeather, this.ambientTargets ? 0.055 : 0);
+        if (passIndex > 0) { const blending = item.pass.blending; gl.enable(gl.BLEND); if (blending === 'additive') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE); else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
       const effectVertices = new Float32Array([-1, -1, 0, 0, 0, 1, -1, 0, 1, 0, -1, 1, 0, 0, 1, -1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, -1, 0, 1, 0]);
       if (!this.effectBuffer) this.effectBuffer = gl.createBuffer(); let previous = first;
       const persistentPointer = layer.effects.some((effect) => effect.label === 'cursorripple' && effect.output);
@@ -885,7 +1022,7 @@ void main(){
       }
       if (persistentPointer && pointerTick) this.pointerConsumed = true;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, width, height); if (!this.presentProgram) this.presentProgram = this.buildBaseProgram('present'); const present = this.presentProgram; gl.useProgram(present.program); if (!this.screenBuffer) { this.screenBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.screenBuffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, -1, 1, 0, 0, 1, -1, 1, 1, 1, 1, 1, 0]), gl.STATIC_DRAW); } gl.bindBuffer(gl.ARRAY_BUFFER, this.screenBuffer); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, previous.texture); gl.uniform1i(present.uTexture, 0); gl.uniform4f(present.uColor, 1, 1, 1, 1); gl.uniform1f(present.uAlpha, 1); gl.enable(gl.BLEND); if (base.pass.blending === 'additive') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE); else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, previous.texture); gl.uniform1i(present.uTexture, 0); gl.uniform4f(present.uColor, 1, 1, 1, 1); gl.uniform1f(present.uAlpha, 1); gl.enable(gl.BLEND); if (layer.passes[0].pass.blending === 'additive') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE); else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
     drawPostprocessLayer(layer, time) {
@@ -925,6 +1062,7 @@ void main(){
       let completed = 0; const issues = [...(this.prepareIssues || [])];
       for (const layer of this.layers) {
         if (layer.postprocess) { this.drawPostprocessLayer(layer, time); completed += 1 + layer.effects.length; continue; }
+        if (layer.type === 'text') { this.drawTextLayer(layer, time * 1000 + this.started); completed += 1; continue; }
         if (layer.type === 'shape') { this.drawShapeLayer(layer, time); completed += 1 + layer.effects.length; continue; }
         if (layer.effects?.length) { this.drawEffectChainLayer(layer, time); completed += 1 + layer.effects.length; continue; }
         const a = this.vec(layer.object.color, [1, 1, 1]); const alpha = (Number.isFinite(Number(layer.object.alpha)) ? Number(layer.object.alpha) : 1) * (Number.isFinite(Number(layer.object.brightness)) ? Number(layer.object.brightness) : 1);
@@ -948,28 +1086,56 @@ void main(){
     }
 
     frame(now) {
-      if (!this.alive || this.paused) return;
+      if (!this.alive || this.paused || this.overBudget || this.destroyed) return;
       if (document.hidden) {
         // Chromium stops rAF timers for occluded renderers. Keep a pending
         // callback so the same player resumes automatically when visible.
         this.lastFrame = now; this.lastDrawnAt = null; this.resetPointerSampling(); this.raf = requestAnimationFrame((time) => this.frame(time)); return;
       }
+      // rAF follows the display (often 240 Hz). Draw on the first vsync at or
+      // after the 60 Hz deadline so the authored scene clock remains smooth
+      // while presentation stays inside the stability budget.
+      if (this.nextFrameAt > 0 && now + 0.25 < this.nextFrameAt) { this.framesSkipped += 1; this.raf = requestAnimationFrame((callbackTime) => this.frame(callbackTime)); return; }
       let delta = now - this.lastFrame; if (delta > 250) { this.started += delta; const resumedAt = (now - this.started) / 1000; for (const layer of this.particleLayers) layer.lastTime = resumedAt; this.lastDrawnAt = null; this.resetPointerSampling(); delta = 0; }
-      this.lastFrame = now; if (delta > 1.5 * this.expectedFrameMs() && delta > 0) this.droppedFrames += 1;
-      const time = (now - this.started) / 1000; this.draw(time); this.drawnFrames = (this.drawnFrames || 0) + 1;
+      this.lastFrame = now; if (this.lastDrawAt > 0 && delta > 1.5 * this.expectedFrameMs()) this.droppedFrames += 1;
+      const time = (now - this.started) / 1000; const cpuStarted = performance.now();
+      try { this.draw(time); } catch (error) { this.lastError = String(error?.message || error); this.overBudget = true; this.issues = [...(this.issues || []), this.lastError]; return; }
+      const cpuMs = Math.max(0, performance.now() - cpuStarted); this.cpuFrameMs = this.cpuFrameMs ? this.cpuFrameMs * 0.8 + cpuMs * 0.2 : cpuMs; this.maxCpuFrameMs = Math.max(this.maxCpuFrameMs, cpuMs);
+      if (cpuMs > this.limits.frameBudgetMs) { this.slowFrames += 1; this.slowStreak += 1; } else this.slowStreak = 0;
+      if (this.slowStreak >= this.limits.maxSlowFrames) {
+        this.overBudget = true; this.lastError = `Frame CPU budget exceeded: ${cpuMs.toFixed(2)} ms > ${this.limits.frameBudgetMs.toFixed(2)} ms for ${this.slowStreak} frames`;
+        this.issues = [...(this.issues || []), this.lastError]; return;
+      }
+      this.lastDrawAt = now; this.nextFrameAt = now + this.frameIntervalMs; this.drawnFrames = (this.drawnFrames || 0) + 1; this.totalDrawFrames += 1;
       if (now - this.tickAt >= 1000) { this.measuredFps = Math.round((this.drawnFrames || 0) * 10000 / (now - this.tickAt)) / 10; this.tickAt = now; this.drawnFrames = 0; }
       this.raf = requestAnimationFrame((callbackTime) => this.frame(callbackTime));
     }
 
-    expectedFrameMs() { return 1000 / Math.max(1, Number(this.options.refreshRate) || 60); }
+    expectedFrameMs() { return this.frameIntervalMs; }
     pause() { this.paused = true; this.pauseStarted = performance.now(); this.lastDrawnAt = null; this.resetPointerSampling(); cancelAnimationFrame(this.raf); return this.status(); }
-    resume() { if (!this.alive || !this.paused) return this.status(); const now = performance.now(); this.started += now - (this.pauseStarted || now); for (const layer of this.particleLayers) layer.lastTime = 0; this.paused = false; this.lastFrame = now; this.lastDrawnAt = null; this.resetPointerSampling(); this.tickAt = now; this.drawnFrames = 0; this.raf = requestAnimationFrame((time) => this.frame(time)); return this.status(); }
-    status() { return { version: '0.7.0', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', fit: this.options.fit || 'cover', ambientBackdrop: Boolean(this.ambientTargets), paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, shapeLayers: this.layers.filter((layer) => layer.type === 'shape').length, parentedLayers: [...this.transformCache.keys()].filter((object) => object.parent !== undefined && object.parent !== null).length, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', issues: this.issues || [], lastError: this.lastError }; }
-    destroy() { this.alive = false; this.detachPointer(); cancelAnimationFrame(this.raf); for (const item of this.videos) { try { item.video.pause(); } catch {} URL.revokeObjectURL(item.url); } for (const p of this.programs.values()) Promise.resolve(p).then((x) => x?.program && this.gl?.deleteProgram(x.program)).catch(() => {}); for (const program of this.effectPrograms) { try { this.gl?.deleteProgram(program.program); } catch {} } for (const target of [...this.renderTargets]) this.deleteRenderTarget(target); for (const t of this.textures.values()) Promise.resolve(t).then((x) => x?.texture && this.gl?.deleteTexture(x.texture)).catch(() => {}); try { if (this.presentProgram) this.gl?.deleteProgram(this.presentProgram.program); if (this.ambientProgram) this.gl?.deleteProgram(this.ambientProgram.program); if (this.effectBuffer) this.gl?.deleteBuffer(this.effectBuffer); if (this.ambientBuffer) this.gl?.deleteBuffer(this.ambientBuffer); if (this.ambientQuadBuffer) this.gl?.deleteBuffer(this.ambientQuadBuffer); if (this.screenBuffer) this.gl?.deleteBuffer(this.screenBuffer); } catch {} this.ambientTargets = null; this.ambientSignature = null; this.ambientProgram = null; this.videos.clear(); this.textures.clear(); this.programs.clear(); this.effectPrograms.clear(); this.layers = []; this.particleLayers = []; }
+    resume() { if (!this.alive || !this.paused || this.destroyed) return this.status(); const now = performance.now(); this.started += now - (this.pauseStarted || now); for (const layer of this.particleLayers) layer.lastTime = 0; this.paused = false; this.lastFrame = now; this.nextFrameAt = 0; this.lastDrawAt = 0; this.lastDrawnAt = null; this.slowStreak = 0; this.overBudget = false; this.resetPointerSampling(); this.tickAt = now; this.drawnFrames = 0; this.raf = requestAnimationFrame((time) => this.frame(time)); return this.status(); }
+    status() { return { version: '0.8.0', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', fit: this.options.fit || 'cover', ambientBackdrop: Boolean(this.ambientTargets), paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, totalDrawFrames: this.totalDrawFrames, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, shapeLayers: this.layers.filter((layer) => layer.type === 'shape').length, textLayers: this.layers.filter((layer) => layer.type === 'text').length, textUpdates: this.textUpdates, textKinds: this.layers.filter((layer) => layer.type === 'text').map((layer) => layer.profile), parentedLayers: [...this.transformCache.keys()].filter((object) => object.parent !== undefined && object.parent !== null).length, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', memory: this.memoryStatus(), governance: this.governanceStatus(), overBudget: this.overBudget, issues: this.issues || [], lastError: this.lastError }; }
+    destroy() {
+      if (this.destroyed) return; this.destroyed = true; this.alive = false; this.paused = true; this.detachPointer(); cancelAnimationFrame(this.raf);
+      for (const item of this.videos) { try { item.video.pause(); } catch {} try { URL.revokeObjectURL(item.url); } catch {} }
+      for (const p of this.programs.values()) Promise.resolve(p).then((x) => x?.program && this.gl?.deleteProgram(x.program)).catch(() => {});
+      for (const program of this.effectPrograms) { try { this.gl?.deleteProgram(program.program); } catch {} }
+      for (const target of [...this.renderTargets]) this.deleteRenderTarget(target);
+      for (const t of this.textures.values()) Promise.resolve(t).then((x) => { if (x?.texture) this.releaseTexture(x.texture); }).catch(() => {});
+      try { for (const face of this.fontFaces) document.fonts?.delete?.(face); } catch {} this.fontFaces = []; this.fonts.clear();
+      try {
+        if (this.presentProgram) this.gl?.deleteProgram(this.presentProgram.program); if (this.ambientProgram) this.gl?.deleteProgram(this.ambientProgram.program);
+        if (this.vertexBuffer) this.gl?.deleteBuffer(this.vertexBuffer); if (this.particleBuffer) this.gl?.deleteBuffer(this.particleBuffer);
+        if (this.effectBuffer) this.gl?.deleteBuffer(this.effectBuffer); if (this.ambientBuffer) this.gl?.deleteBuffer(this.ambientBuffer); if (this.ambientQuadBuffer) this.gl?.deleteBuffer(this.ambientQuadBuffer); if (this.screenBuffer) this.gl?.deleteBuffer(this.screenBuffer);
+      } catch {}
+      for (const texture of [...this.gpuAllocations.keys()]) this.releaseTexture(texture);
+      this.ambientTargets = null; this.ambientSignature = null; this.ambientProgram = null; this.videos.clear(); this.textures.clear(); this.programs.clear(); this.effectPrograms.clear(); this.layers = []; this.particleLayers = []; this.gpuPressure = 'normal';
+      try { this.onDestroy?.(); } catch {}
+    }
   }
 
   const previous = window[KEY]; if (previous?.runtime) { try { previous.destroy?.(); } catch {} }
   const runtime = new SceneRuntime();
-  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.7.0-shape.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
-  return { version: '0.7.0', installed: true, build: '0.7.0-shape.1' };
+  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.8.0-m3.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); runtime.libraryBytes = 0; if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
+  return { version: '0.8.0', installed: true, build: '0.8.0-m3.1' };
 }

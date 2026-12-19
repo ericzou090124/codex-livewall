@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.0 — 2026-12-19
+
+### Added
+
+- Unified stability governor: schema-4 512 MiB LRU cache with active/next protection, 60 FPS Scene presentation cap, CPU frame budget, estimated GPU soft 384 MiB / hard 512 MiB caps, circuit breaker and native-Video fallback. Background video prefetch is limited to 128 MiB per file so multi-hundred-MiB transfers cannot block quick switching.
+- Restricted M2 text runtime with embedded `FontFace` loading, basic alignment/line layout, clock and calendar SceneScript profiles evaluated from `Date` without executing author code, and verified `blur_precise` text rendering. Unknown scripts, missing fonts and advanced layouts remain experimental.
+- M3 compatibility: sound-only objects are ignored under the all-muted policy, and image effects can consume a composite of one to four statically verified base passes. Multi-pass FBO shaders and procedural particles stay behind the existing graph whitelist.
+- Control-panel resource governance readouts and diagnostic scene-text probe.
+
+### Device verification
+
+- Schema-4 migration reduced the live cache from about 1.95 GiB to 461.9 MiB; Scene 3656628849 ran around 58–60 FPS with 0.24 ms average CPU draw time and 39.5 MiB estimated GPU memory. A 461.9 MiB warm set remained stable without eviction churn.
+- Scene 3223388556 renders three native text layers with bundled fonts; Clock changed `-16:04-` to `-16:05-` across a real minute boundary and its canvas checksum changed from 1991876 to 1783452. Switching away released tracked GPU allocations to zero.
+- Four newly admitted M3 scenes (3824537688, 3591035967, 3752434971, 3546736089) mounted in official Codex WebGL2 with `issues=[]`, no fallback/circuit, maximum observed estimated GPU 204.53 MiB and cache 511.1 MiB.
+- 37 automated tests pass. The local pool is 33 native / 32 experimental / 0 unsupported.
+
+### Limits
+
+- Audio playback and audio-reactive effects remain absent by design. Complex SceneScript, animated models, rope/trail particles, audio-reactive effects and unverified shader/effect graphs remain experimental. S3 extended effect families and remote subscription sync were not admitted without adequate stability evidence.
+
 ## 0.7.0 — 2026-12-19
 
 ### Added

@@ -5,12 +5,14 @@ import { CdpConnection, discoverCodexTarget } from './cdp.mjs';
 import { installCodexLiveWall } from './client-runtime.js';
 import { installSceneRuntime } from './scene-runtime.js';
 import { sceneShaderCompiler } from './scene-shader.mjs';
+import { createSceneTextRuntime } from './scene-text.mjs';
 import { prepareWebPackage, readWebAsset, WEB_ASSET_ORIGIN } from './web-package.mjs';
 import { scanWallpaperLibrary } from './library.mjs';
 import { VERSION } from './paths.mjs';
+import { CacheGovernor, CircuitBreaker, MIB, RESOURCE_LIMITS } from './resource-governor.mjs';
 
 const CHUNK_BYTES = 256 * 1024;
-const SCENE_RUNTIME_BUILD = '0.7.0-shape.1';
+const SCENE_RUNTIME_BUILD = '0.8.0-m3.1';
 const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' };
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
@@ -34,7 +36,12 @@ export class LiveWallService {
     this.connectionState = 'starting';
     this.connectionError = null;
     this.scanError = null;
-    this.failedUntil = new Map();
+    this.circuit = new CircuitBreaker();
+    this.cacheGovernor = new CacheGovernor({ budgetBytes: RESOURCE_LIMITS.cacheBudgetBytes });
+    this.lastCachePlan = null;
+    this.healthEvents = [];
+    this.governanceStats = { fallbacks: 0, circuitOpenings: 0, admissionsBlocked: 0, cacheEvictions: 0, hardBudgetTrips: 0 };
+    this.lastFallbackError = null;
     this.lastRuntime = null;
     this.lastTickAt = null;
   }
@@ -75,9 +82,9 @@ export class LiveWallService {
   candidates(config = this.configStore.value) {
     const playable = new Map(this.library.items.filter((item) => item.playable).map((item) => [item.id, item]));
     const now = Date.now();
-    const usable = [...playable.values()].filter((item) => (this.failedUntil.get(item.id) || 0) <= now);
+    const usable = [...playable.values()].filter((item) => !this.circuit.isOpen(item.id, now));
     const allowed = config.playlist.length ? config.playlist.map((id) => playable.get(id)).filter(Boolean) : usable;
-    return allowed.filter((item) => (this.failedUntil.get(item.id) || 0) <= now);
+    return allowed.filter((item) => !this.circuit.isOpen(item.id, now));
   }
 
   chooseNext(config = this.configStore.value, currentId = this.state.currentId) {
@@ -109,10 +116,14 @@ export class LiveWallService {
   }
 
   markFailed(id, error) {
-    const count = [...this.failedUntil.keys()].filter((key) => key === id).length;
-    const minutes = [1, 5, 30][Math.min(2, count)];
-    this.failedUntil.set(id, Date.now() + minutes * 60000);
-    this.log(`media ${id} temporarily skipped for ${minutes}m: ${error}`);
+    const record = this.circuit.open(id, String(error));
+    this.governanceStats.circuitOpenings += 1;
+    this.recordHealth('circuit-open', id, `${record.cooldownMs / 60000}m: ${error}`);
+    this.log(`media ${id} circuit open for ${record.cooldownMs / 60000}m (failure ${record.count}): ${error}`);
+  }
+
+  recordHealth(kind, id, detail = '') {
+    this.healthEvents = [...(this.healthEvents || []), { kind, id: id || null, detail: String(detail).slice(0, 500), at: new Date().toISOString() }].slice(-50);
   }
 
   bindConnectionEvents(connection) {
@@ -180,13 +191,16 @@ export class LiveWallService {
   }
 
   runtimeConfig(config) {
-    return { crossfadeMs: config.crossfadeMs, loopCrossfadeSeconds: config.loopCrossfadeSeconds, fit: config.fit, overlayOpacity: config.overlayOpacity, glassScrim: config.glassScrim, appearance: config.appearance };
+    return {
+      crossfadeMs: config.crossfadeMs, loopCrossfadeSeconds: config.loopCrossfadeSeconds, fit: config.fit, overlayOpacity: config.overlayOpacity, glassScrim: config.glassScrim, appearance: config.appearance,
+      resourceLimits: { targetFps: RESOURCE_LIMITS.targetFps, frameBudgetMs: RESOURCE_LIMITS.frameBudgetMs, gpuSoftBytes: RESOURCE_LIMITS.gpuSoftBytes, gpuHardBytes: RESOURCE_LIMITS.gpuHardBytes, maxSlowFrames: 12 },
+    };
   }
 
   async injectRuntime() {
     const config = this.runtimeConfig(this.configStore.value);
     const result = await this.connection.evaluate(`(${installCodexLiveWall.toString()})(${JSON.stringify(config)})`);
-    const scene = await this.connection.evaluate(`(${installSceneRuntime.toString()})(${sceneShaderCompiler.toString()})`);
+    const scene = await this.connection.evaluate(`(${installSceneRuntime.toString()})(${sceneShaderCompiler.toString()},${createSceneTextRuntime.toString()})`);
     this.runtimeInjected = true; this.delivered.clear(); this.external = null; this.webSessions.clear(); this.videoRuntime = result; this.lastRuntime = result;
     this.log(`renderer runtimes injected (video ${result.version}, scene ${scene.version}, mode ${result.mode})`); return result;
   }
@@ -218,7 +232,7 @@ export class LiveWallService {
   }
 
   async deliver(id) {
-    if (this.delivered.has(id)) return this.delivered.get(id);
+    if (this.delivered.has(id)) { const existing = this.delivered.get(id); existing.lastUsed = Date.now(); return existing; }
     const item = this.getItem(id); if (!item) throw new Error(`Wallpaper ${id} is no longer in the library`);
     if (!item.playable) throw new Error(`${item.title} is not eligible for native playback: ${(item.blockers || []).join('; ')}`);
     if (item.type === 'video') return this.deliverVideo(item);
@@ -243,7 +257,7 @@ export class LiveWallService {
         position += length; if (Number(config.deliveryPaceMs) > 0) await sleep(Number(config.deliveryPaceMs));
       }
       await this.connection.evaluate(`window.__CODEX_LIVEWALL__.receiveFinish(${JSON.stringify(id)})`);
-      const record = { type: 'video', bytes: stat.size, ms: Date.now() - started }; this.delivered.set(id, record); this.log(`buffered ${id} '${item.title}' ${(stat.size / 1048576).toFixed(1)} MiB in ${record.ms} ms`); return record;
+      const record = { type: 'video', bytes: stat.size, ms: Date.now() - started, lastUsed: Date.now() }; this.delivered.set(id, record); this.log(`buffered ${id} '${item.title}' ${(stat.size / 1048576).toFixed(1)} MiB in ${record.ms} ms`); return record;
     } finally { fs.closeSync(fd); }
   }
 
@@ -257,12 +271,12 @@ export class LiveWallService {
         const length = fs.readSync(fd, buffer, 0, Math.min(buffer.length, stat.size - position), position); if (length <= 0) throw new Error('Unexpected end of scene.pkg during transfer');
         const base64 = buffer.subarray(0, length).toString('base64'); await this.connection.evaluate(`${scene}.receivePush(${JSON.stringify(id)},${JSON.stringify(base64)})`, { timeoutMs: 20000 }); position += length;
       }
-      const summary = await this.connection.evaluate(`${scene}.receiveFinish(${JSON.stringify(id)})`); const record = { type: 'scene', bytes: stat.size, ms: Date.now() - started, summary }; this.delivered.set(id, record); this.log(`loaded scene ${id} '${item.title}' PKGV${summary.version}, ${summary.entries} entries in ${record.ms} ms`); return record;
+      const summary = await this.connection.evaluate(`${scene}.receiveFinish(${JSON.stringify(id)})`); const record = { type: 'scene', bytes: stat.size, ms: Date.now() - started, summary, lastUsed: Date.now() }; this.delivered.set(id, record); this.log(`loaded scene ${id} '${item.title}' PKGV${summary.version}, ${summary.entries} entries in ${record.ms} ms`); return record;
     } finally { fs.closeSync(fd); }
   }
 
   async deliverWeb(item) {
-    const id = item.id; if (this.delivered.has(id)) return this.delivered.get(id); const started = Date.now();
+    const id = item.id; if (this.delivered.has(id)) { const existing = this.delivered.get(id); existing.lastUsed = Date.now(); return existing; } const started = Date.now();
     const prepared = prepareWebPackage(item); let sessionId = null; let realUrl = null;
     try {
       const parent = await this.connection.evaluate(`(()=>{const api=window.__CODEX_LIVEWALL__;api.createExternal(${JSON.stringify(id)},'web');const node=api.externalNode(${JSON.stringify(id)});const blank=URL.createObjectURL(new Blob(['<!doctype html><meta charset="utf-8"><title>LiveWall Web loading</title>'],{type:'text/html'}));const real=URL.createObjectURL(new Blob([${JSON.stringify(prepared.html)}],{type:'text/html'}));window.__LIVEWALL_WEB_URLS__=window.__LIVEWALL_WEB_URLS__||{};window.__LIVEWALL_WEB_URLS__[${JSON.stringify(id)}]={blank,real};node.src=blank;return {blank,real}})()`, { timeoutMs: 30000 });
@@ -294,7 +308,7 @@ export class LiveWallService {
         record.autoplay = await this.connection.evaluate(`(()=>{const media=[...document.querySelectorAll('video,audio')];if(!media.length||media.some((item)=>!item.paused))return 'already-playing';let count=0;for(const item of media){item.muted=true;if(item.paused&&item.readyState>=2){const result=item.play();if(result?.catch)result.catch(()=>{});count+=1}}return count?'muted-media-play':'no-action'})()`, { sessionId, timeoutMs: 5000 });
       }
       await sleep(350); const status = await this.connection.evaluate(`window.__LIVEWALL_WEB__?.getStatus?.() || {readyState:document.readyState}`, { sessionId, timeoutMs: 5000 });
-      const sourceBytes = prepared.sourceBytes; const result = { type: 'web', bytes: sourceBytes, ms: Date.now() - started, sessionId, targetId: frame.targetId, status, requests: record.requests.length, errors: [...record.errors, ...record.consoleErrors] };
+      const sourceBytes = prepared.sourceBytes; const result = { type: 'web', bytes: sourceBytes, ms: Date.now() - started, sessionId, targetId: frame.targetId, status, requests: record.requests.length, errors: [...record.errors, ...record.consoleErrors], lastUsed: Date.now() };
       this.delivered.set(id, result); this.log(`mounted Web wallpaper ${id} '${item.title}' in isolated Chromium (${prepared.scripts.length} script(s), ${sourceBytes} source bytes, ${record.requests.length} intercepted asset response(s))`); return result;
     } catch (error) {
       if (sessionId) { try { await this.connection.sendSession('Fetch.disable', {}, sessionId, 2000); } catch {} try { await this.connection.send('Target.detachFromTarget', { sessionId }); } catch {} this.webSessions.delete(sessionId); }
@@ -311,7 +325,7 @@ export class LiveWallService {
     try {
       if (item.type === 'scene') {
         const config = this.runtimeConfig(this.configStore.value);
-        await this.connection.evaluate(`(async()=>{const canvas=${api}.externalNode(${JSON.stringify(id)});window.__LIVEWALL_SCENE_ERRORS__=[];const status=await window.__CODEX_LIVEWALL_SCENE__.runtime.mount(${JSON.stringify(id)},canvas,{fit:${JSON.stringify(config.fit)},id:${JSON.stringify(id)},onLayerError:(message,name)=>window.__LIVEWALL_SCENE_ERRORS__.push(String(name)+': '+message)});window.__LIVEWALL_SCENE_ERRORS__.push(...(status.issues||[]));return status})()`, { timeoutMs: 60000 });
+        await this.connection.evaluate(`(async()=>{const canvas=${api}.externalNode(${JSON.stringify(id)});window.__LIVEWALL_SCENE_ERRORS__=[];const status=await window.__CODEX_LIVEWALL_SCENE__.runtime.mount(${JSON.stringify(id)},canvas,{fit:${JSON.stringify(config.fit)},id:${JSON.stringify(id)},resourceLimits:${JSON.stringify(config.resourceLimits)},onLayerError:(message,name)=>window.__LIVEWALL_SCENE_ERRORS__.push(String(name)+': '+message)});window.__LIVEWALL_SCENE_ERRORS__.push(...(status.issues||[]));return status})()`, { timeoutMs: 60000 });
       } else {
         const record = preparedWeb || [...this.webSessions.values()].find((entry) => entry.id === id); if (!record) throw new Error('Web session is not prepared'); sessionId = record.sessionId;
       }
@@ -341,6 +355,98 @@ export class LiveWallService {
     if (!ext || !ext.paused) return; if (ext.type === 'scene') { try { await this.connection.evaluate(`window.__CODEX_LIVEWALL_SCENE__.runtime.player(${JSON.stringify(ext.id)})?.resume?.()`); } catch {} } else { try { await this.connection.evaluate(`(()=>{const w=window.__LIVEWALL_WEB__;if(w)w.paused=false;document.getAnimations?.().forEach(a=>a.play());document.querySelectorAll?.('video,audio').forEach(m=>m.play?.().catch(()=>{}));return true})()`, { sessionId: ext.sessionId }); } catch {} } ext.paused = false;
   }
 
+  touchDelivered(id) { const record = this.delivered.get(String(id)); if (record) record.lastUsed = Date.now(); }
+
+  syncVideoCache(runtime = this.lastRuntime) {
+    const ids = new Set(runtime?.cacheIds || []);
+    for (const id of ids) {
+      if (this.delivered.has(id)) continue;
+      const item = this.getItem(id); if (!item || item.type !== 'video') continue;
+      this.delivered.set(id, { type: 'video', bytes: Number(item.bytes) || 0, lastUsed: 0, reconciled: true });
+    }
+    for (const [id, record] of this.delivered) if (record.type === 'video' && !ids.has(id)) this.delivered.delete(id);
+  }
+
+  cacheEntries() { return [...this.delivered.entries()].map(([id, record]) => ({ id, type: record.type, bytes: Number(record.bytes) || 0, lastUsed: Number(record.lastUsed) || 0 })); }
+
+  protectedCacheIds(runtime = this.lastRuntime, extra = []) {
+    return [runtime?.activeId, runtime?.dormantId, this.external?.id, this.state.plannedNextId, ...extra].filter(Boolean).map(String);
+  }
+
+  async evictDelivered(id) {
+    const key = String(id); const record = this.delivered.get(key); if (!record) return false;
+    try {
+      if (record.type === 'video') {
+        const discarded = await this.connection.evaluate(`window.__CODEX_LIVEWALL__?.discard(${JSON.stringify(key)}) ?? false`);
+        if (!discarded) return false;
+        if (this.videoRuntime?.cacheIds) this.videoRuntime.cacheIds = this.videoRuntime.cacheIds.filter((entry) => entry !== key);
+      } else if (record.type === 'scene') {
+        await this.connection.evaluate(`window.__CODEX_LIVEWALL_SCENE__?.runtime.discard(${JSON.stringify(key)}) ?? false`);
+      } else if (record.type === 'web') {
+        const sessionId = record.sessionId || [...this.webSessions.values()].find((entry) => entry.id === key)?.sessionId;
+        if (sessionId) { try { await this.connection.send('Target.detachFromTarget', { sessionId }); } catch {} this.webSessions.delete(sessionId); }
+        await this.connection.evaluate(`(()=>{const api=window.__CODEX_LIVEWALL__;api.removeExternal(${JSON.stringify(key)});const urls=window.__LIVEWALL_WEB_URLS__?.[${JSON.stringify(key)}];if(urls){try{URL.revokeObjectURL(urls.blank);URL.revokeObjectURL(urls.real)}catch{}delete window.__LIVEWALL_WEB_URLS__[${JSON.stringify(key)}]}return true})()`);
+      }
+      this.delivered.delete(key); this.governanceStats.cacheEvictions += 1;
+      this.log(`cache evicted ${key} (${record.type}, ${((Number(record.bytes) || 0) / MIB).toFixed(1)} MiB)`);
+      return true;
+    } catch (error) { this.log(`cache eviction failed for ${key}: ${String(error?.message || error)}`); return false; }
+  }
+
+  async enforceCacheBudget(runtime = this.lastRuntime, { protect = [], incomingBytes = 0 } = {}) {
+    const config = this.configStore.value; const budgetBytes = Number(config.cacheBudgetMB) * MIB; this.cacheGovernor.configure({ budgetBytes });
+    const protectedIds = this.protectedCacheIds(runtime, protect);
+    let plan = this.cacheGovernor.plan(this.cacheEntries(), { protectedIds, incomingBytes });
+    for (const victim of plan.victims) await this.evictDelivered(victim.id);
+    if (plan.victims.length) { this.recordHealth('cache-evict', null, `${plan.victims.length} victim(s), ${(plan.freedBytes / MIB).toFixed(1)} MiB`); this.cacheGovernor.noteEviction(plan.victims.length); }
+    this.lastCachePlan = this.cacheGovernor.snapshot(this.cacheEntries(), { protectedIds, incomingBytes });
+    return this.lastCachePlan;
+  }
+
+  async ensureCacheRoom(bytes, { runtime = this.lastRuntime, protect = [], allowProtectedOverBudget = false, allowEvict = true, silent = false, label = '' } = {}) {
+    if (!allowEvict) {
+      const config = this.configStore.value; const budgetBytes = Number(config.cacheBudgetMB) * MIB; const totalBytes = this.cacheEntries().reduce((sum, entry) => sum + entry.bytes, 0); const incomingBytes = Math.max(0, Number(bytes) || 0);
+      const fits = totalBytes + incomingBytes <= budgetBytes;
+      this.lastCachePlan = this.cacheGovernor.plan(this.cacheEntries(), { protectedIds: this.protectedCacheIds(runtime, protect), incomingBytes });
+      if (!fits && !silent) { this.governanceStats.admissionsBlocked += 1; this.recordHealth('cache-blocked', label || null, `background admission ${(incomingBytes / MIB).toFixed(1)} MiB would exceed ${(budgetBytes / MIB).toFixed(0)} MiB`); }
+      return fits;
+    }
+    const plan = await this.enforceCacheBudget(runtime, { protect, incomingBytes: bytes });
+    if (plan.fits || allowProtectedOverBudget) return true;
+    this.governanceStats.admissionsBlocked += 1; this.recordHealth('cache-blocked', label || null, `need ${(bytes / MIB).toFixed(1)} MiB; protected ${(plan.protectedBytes / MIB).toFixed(1)} MiB`);
+    return false;
+  }
+
+  async fallbackToSafe(reason) {
+    const current = this.external; if (!current) return false;
+    const failedId = current.id; const config = this.configStore.value;
+    this.recordHealth('fallback', failedId, reason); this.log(`fallback from ${failedId}: ${reason}`);
+    this.governanceStats.fallbacks += 1; if (/GPU budget|Frame CPU budget|over.?budget/i.test(reason)) this.governanceStats.hardBudgetTrips += 1;
+    this.markFailed(failedId, reason);
+    try { await this.stopExternal(current); } catch {}
+    if (current.type === 'scene') { try { await this.connection.evaluate(`window.__CODEX_LIVEWALL_SCENE__?.runtime.player(${JSON.stringify(failedId)})?.destroy?.()`); } catch {} }
+    else if (current.sessionId) { try { await this.connection.send('Target.detachFromTarget', { sessionId: current.sessionId }); } catch {} this.webSessions.delete(current.sessionId); }
+    try { await this.connection.evaluate(`window.__CODEX_LIVEWALL__?.removeExternal(${JSON.stringify(failedId)});window.__CODEX_LIVEWALL_SCENE__?.runtime.discard(${JSON.stringify(failedId)})`); } catch {}
+    this.external = null; this.delivered.delete(failedId);
+    const candidates = this.candidates(config).filter((item) => item.id !== failedId);
+    const safe = candidates.sort((a, b) => Number(b.type === 'video') - Number(a.type === 'video') || (Number(a.bytes) || 0) - (Number(b.bytes) || 0))[0];
+    if (!safe) { this.lastFallbackError = `No safe wallpaper remains after ${failedId}: ${reason}`; this.log(this.lastFallbackError); return false; }
+    try {
+      await this.ensureCacheRoom(Number(safe.bytes) || 0, { protect: [current.id], allowProtectedOverBudget: true, label: safe.id }); await this.deliver(safe.id);
+      let nextRuntime;
+      if (safe.type === 'video') { nextRuntime = await this.connection.evaluate(`window.__CODEX_LIVEWALL__.play(${JSON.stringify(safe.id)},{durationMs:0,reason:'fallback'})`, { timeoutMs: 60000 }); this.videoRuntime = nextRuntime; this.lastRuntime = nextRuntime; }
+      else nextRuntime = await this.activateExternal(this.getItem(safe.id), { durationMs: 0, reason: 'fallback' });
+      this.recordSwitch(safe.id, 'fallback', nextRuntime?.measuredFps || null); this.recordHealth('fallback-active', safe.id, `recovered from ${failedId}`); this.lastFallbackError = null; return true;
+    } catch (error) { this.lastFallbackError = String(error?.message || error); this.markFailed(safe.id, this.lastFallbackError); this.log(`safe fallback ${safe.id} failed: ${this.lastFallbackError}`); return false; }
+  }
+
+  async handleRuntimeHealth(runtime) {
+    if (!this.external || this.external.type !== 'scene' || this.external.paused) return false;
+    const reason = runtime?.overBudget ? (runtime.lastError || 'Scene exceeded its frame budget') : runtime?.memory?.gpuPressure === 'hard' ? 'Scene exceeded the hard GPU budget' : null;
+    if (!reason) return false;
+    await this.fallbackToSafe(reason); return true;
+  }
+
   async tick() {
     if (this.ticking) return; this.ticking = true;
     try {
@@ -349,6 +455,8 @@ export class LiveWallService {
       if (!this.connection || this.connection.closed) { if (!(await this.connect())) return; }
       let runtime; try { runtime = await this.readRuntime(); } catch (error) { this.dropConnection(String(error?.message || error)); return; }
       await this.connection.evaluate(`window.__CODEX_LIVEWALL__.configure(${JSON.stringify(this.runtimeConfig(config))})`);
+      this.syncVideoCache(runtime);
+      await this.enforceCacheBudget(runtime, { protect: [this.state.plannedNextId] });
       if (config.enabled && this.external?.type === 'scene' && this.external.fit !== config.fit) {
         const item = this.getItem(this.external.id);
         if (item) { const previousFit = this.external.fit; runtime = await this.activateExternal(item, { durationMs: 0, reason: 'fit' }); this.lastRuntime = runtime; this.log(`fit remounted Scene ${item.id} ${previousFit || 'unknown'} -> ${config.fit}`); }
@@ -360,6 +468,8 @@ export class LiveWallService {
       }
       if (this.external?.paused) await this.resumeExternal();
       if (!this.external && runtime.paused && runtime.activeId) { await this.connection.evaluate('window.__CODEX_LIVEWALL__.resume()'); runtime = this.videoRuntime = await this.readRuntime(); }
+      runtime = await this.readRuntime();
+      if (await this.handleRuntimeHealth(runtime)) return;
 
       if (!runtime.activeId) {
         let desired = this.state.currentId;
@@ -367,6 +477,7 @@ export class LiveWallService {
         if (!desired) { this.connectionError = 'No fully supported wallpapers found in local Wallpaper Engine Workshop libraries'; return; }
         const item = this.getItem(desired);
         try {
+          await this.ensureCacheRoom(Number(item.bytes) || 0, { runtime, protect: [desired], allowProtectedOverBudget: true, label: desired });
           await this.deliver(desired);
           if (item.type === 'video') { runtime = await this.connection.evaluate(`window.__CODEX_LIVEWALL__.play(${JSON.stringify(desired)},{durationMs:0,reason:'initial'})`, { timeoutMs: 60000 }); this.videoRuntime = runtime; }
           else runtime = await this.activateExternal(item, { durationMs: 0, reason: 'initial' });
@@ -390,6 +501,7 @@ export class LiveWallService {
       if (desired && desired !== runtime.activeId) {
         const item = this.getItem(desired); const reason = this.state.requestPlayId ? 'manual' : this.state.requestNext ? 'next' : 'rotation';
         try {
+          await this.ensureCacheRoom(Number(item.bytes) || 0, { runtime, protect: [runtime.activeId, runtime.dormantId, this.external?.id, desired], allowProtectedOverBudget: true, label: desired });
           await this.deliver(desired);
           if (item.type === 'video') {
             const hadExternal = Boolean(this.external); const oldExternal = this.external;
@@ -409,16 +521,15 @@ export class LiveWallService {
       const next = planned || this.chooseNext(config, runtime.activeId);
       if (next && this.state.plannedNextId !== next) { this.state.plannedNextId = next; this.saveState(); }
       const nextItem = next ? this.getItem(next) : null;
-      if (next && nextItem?.type !== 'video' && nextItem?.type !== 'web' && !this.delivered.has(next)) { try { await this.deliver(next); } catch (error) { this.markFailed(next, String(error?.message || error)); } return; }
-      if (next && nextItem?.type === 'web' && !this.delivered.has(next) && !this.external?.id) { try { await this.deliver(next); } catch (error) { this.markFailed(next, String(error?.message || error)); } return; }
+      if (next && nextItem?.type !== 'video' && nextItem?.type !== 'web' && !this.delivered.has(next)) { if (!(await this.ensureCacheRoom(Number(nextItem.bytes) || 0, { runtime, protect: [next], label: next }))) return; try { await this.deliver(next); } catch (error) { this.markFailed(next, String(error?.message || error)); } return; }
+      if (next && nextItem?.type === 'web' && !this.delivered.has(next) && !this.external?.id) { if (!(await this.ensureCacheRoom(Number(nextItem.bytes) || 0, { runtime, protect: [next], label: next }))) return; try { await this.deliver(next); } catch (error) { this.markFailed(next, String(error?.message || error)); } return; }
       const cached = new Set((this.videoRuntime?.cacheIds) || []);
-      const nextNeedsWarm = next && nextItem?.type === 'video' && !cached.has(next) && !this.delivered.has(next) && (config.warmAllVideos || nextItem.megabytes <= Number(config.prefetchMaxMB));
-      if (nextNeedsWarm) { try { await this.deliver(next); } catch (error) { this.markFailed(next, String(error?.message || error)); } return; }
+      const backgroundLimit = Math.min(RESOURCE_LIMITS.backgroundPrefetchBytes, Number(config.prefetchMaxMB) * MIB);
+      const nextNeedsWarm = next && nextItem?.type === 'video' && !cached.has(next) && !this.delivered.has(next) && Number(nextItem.bytes) <= backgroundLimit && (config.warmAllVideos || nextItem.megabytes <= Number(config.prefetchMaxMB));
+      if (nextNeedsWarm) { if (!(await this.ensureCacheRoom(Number(nextItem.bytes) || 0, { runtime, protect: [next], label: next }))) return; try { await this.deliver(next); } catch (error) { this.markFailed(next, String(error?.message || error)); } return; }
       if (config.warmAllVideos) {
-        let cachedBytes = 0; for (const id of cached) cachedBytes += Number(this.delivered.get(id)?.bytes) || this.getItem(id)?.bytes || 0;
-        const budget = Number(config.cacheBudgetMB) * 1048576;
-        const extras = this.candidates(config).filter((item) => item.id !== runtime.activeId && item.id !== next && !cached.has(item.id) && !this.delivered.has(item.id) && (item.type === 'video' || item.type === 'scene')).sort((a, b) => a.bytes - b.bytes);
-        for (const item of extras) { if (cachedBytes + item.bytes > budget) continue; try { await this.deliver(item.id); } catch (error) { this.markFailed(item.id, String(error?.message || error)); } break; }
+        const extras = this.candidates(config).filter((item) => item.id !== runtime.activeId && item.id !== next && !cached.has(item.id) && !this.delivered.has(item.id) && (item.type === 'video' || item.type === 'scene') && Number(item.bytes) <= backgroundLimit).sort((a, b) => a.bytes - b.bytes);
+        for (const item of extras) { if (!(await this.ensureCacheRoom(Number(item.bytes) || 0, { runtime, protect: [next], allowEvict: false, silent: true, label: item.id }))) continue; try { await this.deliver(item.id); } catch (error) { this.markFailed(item.id, String(error?.message || error)); } break; }
       }
     } catch (error) { if (this.connection?.closed) this.dropConnection(String(error?.message || error)); else this.log(`tick error: ${String(error?.message || error)}`); }
     finally { this.lastTickAt = new Date().toISOString(); this.ticking = false; }
@@ -430,6 +541,7 @@ export class LiveWallService {
 
   recordSwitch(id, reason, fps) {
     const item = this.getItem(id); const now = Date.now(); const entry = { id, title: item?.title || id, reason, at: new Date(now).toISOString(), fps, type: item?.type || null };
+    this.circuit.succeed(id); this.touchDelivered(id);
     this.state.currentId = id; this.state.lastSwitchAt = now; this.state.rotationCount = (this.state.rotationCount || 0) + 1; this.state.requestNext = false; this.state.requestPlayId = null; this.state.plannedNextId = null; this.state.history = [...(this.state.history || []), entry].slice(-50); this.saveState(); this.log(`active -> ${id} '${item?.title || id}' type=${item?.type} reason=${reason}`);
   }
 
@@ -455,10 +567,12 @@ export class LiveWallService {
     const config = this.configStore.value; const runtime = this.lastRuntime; const planned = this.state.plannedNextId && this.candidates(config).some((item) => item.id === this.state.plannedNextId) ? this.state.plannedNextId : null; const nextId = config.enabled ? planned || this.chooseNext(config, runtime?.activeId || this.state.currentId) : null;
     const playable = this.library.items.filter((item) => item.playable); const cacheIds = runtime?.cacheIds || []; let cacheBytes = 0; for (const id of cacheIds) cacheBytes += Number(this.delivered.get(id)?.bytes) || this.getItem(id)?.bytes || 0; for (const [id, record] of this.delivered) if (record.type === 'scene' && !cacheIds.includes(id)) cacheBytes += Number(record.bytes) || 0;
     const cachedCount = playable.filter((item) => cacheIds.includes(item.id) || this.external?.id === item.id || this.delivered.has(item.id) && (item.type === 'scene' || item.type === 'web')).length;
+    const cachePlan = this.cacheGovernor.snapshot(this.cacheEntries(), { protectedIds: this.protectedCacheIds(runtime) });
     return {
       app: 'codex-livewall', version: VERSION, pid: process.pid, startedAt: this.startedAt, tickAt: this.lastTickAt,
       connection: this.connectionState, connectionError: this.connectionError, cdpPort: config.cdpPort, config, state: this.state, runtime, nextId,
       warm: { cached: cachedCount, total: playable.length, bytes: cacheBytes, budgetBytes: Number(config.cacheBudgetMB) * 1048576 },
+      governance: { limits: { ...RESOURCE_LIMITS, cacheBudgetBytes: Number(config.cacheBudgetMB) * 1048576 }, cache: cachePlan, circuit: this.circuit.snapshot(), stats: { ...this.governanceStats }, healthEvents: this.healthEvents || [], lastFallbackError: this.lastFallbackError },
       nextRotationAt: this.state.lastSwitchAt && config.enabled ? new Date(this.state.lastSwitchAt + config.rotationSeconds * 1000).toISOString() : null,
       library: {
         scannedAt: this.library.scannedAt, roots: this.library.roots, types: this.library.types, counts: this.library.counts, scanError: this.scanError,

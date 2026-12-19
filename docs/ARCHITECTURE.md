@@ -1,6 +1,6 @@
-# Codex LiveWall v0.7.0 架构
+# Codex LiveWall v0.8.0 架构
 
-## 运行拓扑
+## v0.8.0 统一资源治理与受限扩展`n`n- schema 4 默认总缓存 512 MiB；CacheGovernor 保护活跃/下一条，后台预热只填空闲预算且单文件不超过 128 MiB。`n- Scene 绘制目标上限 60 FPS；每帧记录 CPU 绘制耗时，连续 12 帧超过 16.67 ms 或 GPU 估算超过硬上限 512 MiB 时熔断。GPU 软上限 384 MiB，达到后停止可选的 ambient 目标分配。`n- 控制器对 CPU/GPU 硬越界 Scene 执行暂停、销毁、移除、丢弃包与回退原生 Video；冷却时间按 1/5/30 分钟升级。`n- 文本层通过包内 FontFace、Canvas2D 和自有 WebGL2 绘制；SceneScript 只识别时钟/日历语义，不执行作者 JS。后处理图像可合成 1–4 个静态白名单 base-pass；纯音频对象在全静音策略下忽略。`n- 本机池更新为 33 native / 32 experimental / 0 unsupported（Scene native 17）。M5 rope/trail、M7 扩展与远程同步未在 v0.8.0 放行。`n`n## 运行拓扑
 
 - 官方 Codex 渲染器只负责显示与执行 LiveWall 注入的运行时代码；WindowsApps、app.asar、签名、API Key、Base URL 均未改写。
 - controller（src/main.mjs）单实例运行，监听 127.0.0.1:47878，经回环 CDP 与官方 Codex 通信。调试端口属于本机可信边界，不对外网暴露。
@@ -54,7 +54,7 @@ CDP Fetch 在隔离目标里截获 livewall.local 请求，由 controller 按项
 
 ## 统一状态与预加载
 
-- library.counts：native / experimental / unsupported；v0.7.0 开发机为 27 / 38 / 0（Scene native 11，新增 3674480971 与 3489495115）。
+- library.counts：native / experimental / unsupported；v0.8.0 开发机为 33 / 32 / 0（Scene native 17，新增 3223388556、3774936812、3591035967、3752434971、3824537688、3546736089）。
 - runtime.backend：video-native、livewall-scene-gl、isolated-chromium-oopif。
 - runtime.quality：native-video、native-realtime、native-web；实验性项目不会启动。
 - warmAllVideos 保持全 Video 列表预算预热；原生 Scene 包也按预算预先解码到浏览器内存；Web 仅预先创建轮换下一条，避免同时运行多个复杂网页。控制台以“已就绪”统计实际预加载结果。

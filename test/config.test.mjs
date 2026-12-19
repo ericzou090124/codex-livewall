@@ -12,9 +12,9 @@ test('defaults target five minute random rotation and safe bounded playback', ()
   assert.equal(DEFAULT_CONFIG.appearance, 'livewall');
   assert.equal(DEFAULT_CONFIG.glassScrim, 0.24);
   assert.equal(DEFAULT_CONFIG.warmAllVideos, true);
-  assert.equal(DEFAULT_CONFIG.cacheBudgetMB, 2048);
+  assert.equal(DEFAULT_CONFIG.cacheBudgetMB, 512);
   assert.equal(DEFAULT_CONFIG.fit, 'cover');
-  assert.equal(DEFAULT_CONFIG.schemaVersion, 3);
+  assert.equal(DEFAULT_CONFIG.schemaVersion, 4);
   assert.deepEqual(DEFAULT_CONFIG.playlist, []);
 });
 
@@ -30,7 +30,7 @@ test('normalizer validates enum values, de-duplicates playlist and clamps ranges
   assert.equal(normalizeConfig({ fit: 'cover' }).fit, 'cover');
   assert.equal(normalizeConfig({ fit: 'contain' }).fit, 'contain');
   assert.equal(normalizeConfig({ schemaVersion: 2, fit: 'contain' }).fit, 'cover');
-  assert.equal(normalizeConfig({ schemaVersion: 2, fit: 'contain' }).schemaVersion, 3);
+  assert.equal(normalizeConfig({ schemaVersion: 2, fit: 'contain' }).schemaVersion, 4);
   assert.throws(() => normalizeConfig({ order: 'shuffle' }), /random or sequential/);
 });
 
@@ -53,11 +53,19 @@ test('config store migrates legacy contain and cover defaults to full-window cov
   const file = path.join(directory, 'config.json');
   fs.writeFileSync(file, JSON.stringify({ schemaVersion: 2, fit: 'contain', rotationSeconds: 600 }));
   const store = new ConfigStore(file);
-  assert.equal(store.value.schemaVersion, 3);
+  assert.equal(store.value.schemaVersion, 4);
   assert.equal(store.value.fit, 'cover');
   assert.equal(store.value.rotationSeconds, 600);
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).fit, 'cover');
   store.update({ fit: 'contain' });
   assert.equal(new ConfigStore(file).value.fit, 'contain');
   fs.rmSync(directory, { recursive: true, force: true });
+});
+
+test('schema 4 migrates the legacy 2 GiB cache default to the 512 MiB stability budget', () => {
+  const legacy = normalizeConfig({ schemaVersion: 3, cacheBudgetMB: 2048, fit: 'cover' });
+  assert.equal(legacy.schemaVersion, 4);
+  assert.equal(legacy.cacheBudgetMB, 512);
+  const configured = normalizeConfig({ schemaVersion: 4, cacheBudgetMB: 768 });
+  assert.equal(configured.cacheBudgetMB, 768);
 });

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const DEFAULT_CONFIG = Object.freeze({
-  schemaVersion: 3,
+  schemaVersion: 4,
   enabled: true,
   cdpPort: 9337,
   controlPort: 47878,
@@ -17,7 +17,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   maxVideoMB: 512,
   prefetchMaxMB: 512,
   warmAllVideos: true,
-  cacheBudgetMB: 2048,
+  cacheBudgetMB: 512,
   deliveryPaceMs: 5,
   scanSeconds: 12,
   appearance: 'livewall',
@@ -39,7 +39,12 @@ export function normalizeConfig(input = {}, base = DEFAULT_CONFIG) {
   // persisted the old contain/ambient default; migrate them to cover while
   // keeping contain available as an explicit choice once on schema 3.
   if (sourceVersion < 3) value.fit = 'cover';
-  value.schemaVersion = 3;
+  // Schema 4 is the stability-first resource policy.  Schema 3 shipped with
+  // an implicit 2 GiB cache which could hold the entire local video library;
+  // migrate that legacy default to the bounded 512 MiB pool.  Later explicit
+  // edits on schema 4 remain untouched.
+  if (sourceVersion < 4 && Number(input.cacheBudgetMB) === 2048) value.cacheBudgetMB = 512;
+  value.schemaVersion = 4;
   value.enabled = value.enabled !== false;
   value.warmAllVideos = value.warmAllVideos !== false;
   for (const [key, [min, max]] of Object.entries(NUMERIC_RANGES)) {
@@ -72,7 +77,7 @@ export class ConfigStore {
       if (stat.mtimeMs === this.mtimeMs) return this.value;
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8').replace(/^\uFEFF/, ''));
       this.value = normalizeConfig(raw);
-      if (Number(raw.schemaVersion || 0) < 3) changed = true;
+      if (Number(raw.schemaVersion || 0) < 4) changed = true;
       this.mtimeMs = stat.mtimeMs;
     } catch (error) {
       if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;

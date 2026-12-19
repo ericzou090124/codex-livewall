@@ -124,7 +124,10 @@ function render() {
   $('#sysBackend').textContent = runtime?.backend === 'video-native' ? 'Video · Chromium <video>' : runtime?.backend === 'livewall-scene-gl' ? 'Scene · LiveWall WebGL2' : runtime?.backend === 'isolated-chromium-oopif' ? 'Web · 隔离 Chromium' : '—';
   $('#sysQuality').textContent = runtime?.quality === 'native-video' ? '原始文件直通' : runtime?.quality === 'native-realtime' ? '真正实时 · GPU' : runtime?.quality === 'native-web' ? '原项目实时 · 不转码' : '—';
   $('#sysTypes').textContent = `视频 ${library.types?.video || 0} · 场景 ${library.types?.scene || 0} · 网页 ${library.types?.web || 0}`;
-  $('#sysCache').textContent = status.warm ? `${status.warm.cached} / ${status.warm.total} 已就绪 · ${(status.warm.bytes / 1048576).toFixed(0)} MB` : '—';
+  $('#sysCache').textContent = status.warm ? `${status.warm.cached} / ${status.warm.total} 已就绪 · ${(status.warm.bytes / 1048576).toFixed(0)} / ${(status.warm.budgetBytes / 1048576).toFixed(0)} MB` : '—';
+  const governor = status.governance;
+  $('#sysGovernor').textContent = governor ? `${governor.cache.pressure === 'normal' ? '正常' : governor.cache.pressure === 'soft' ? '接近上限' : governor.cache.pressure === 'evict' ? 'LRU 回收' : '超限保护'} · 60 FPS · GPU ${runtime?.memory?.gpuEstimatedBytes ? (runtime.memory.gpuEstimatedBytes / 1048576).toFixed(0) + ' MB' : '—'}` : '—';
+  $('#sysCircuit').textContent = governor ? `${governor.stats.fallbacks || 0} 次回退 · ${governor.circuit.open || 0} 条熔断` : '—';
   $('#sysNext').textContent = config.enabled ? formatTime(status.nextRotationAt) : '已暂停'; $('#sysCount').textContent = status.state.rotationCount || 0; $('#sysControl').textContent = `127.0.0.1:${config.controlPort}`;
   $('#errorLine').textContent = status.connectionError || runtime?.lastError || status.library.scanError || '';
 }

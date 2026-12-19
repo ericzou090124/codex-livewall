@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import { sceneShaderCompiler } from './scene-shader.mjs';
+import { createSceneTextRuntime } from './scene-text.mjs';
 
 const utf8 = new TextDecoder('utf-8');
 const shaderCompiler = sceneShaderCompiler();
+const sceneText = createSceneTextRuntime();
 
 // Family names whose shader semantics have been independently implemented and
 // exercised on device.  Matching a name is only the first gate; the exact
@@ -118,6 +120,27 @@ function visibleByDefault(value) {
   return value !== false && value !== 0;
 }
 
+function inspectTextObject(pkg, object) {
+  const issues = []; const text = object.text && typeof object.text === 'object' ? object.text : {}; const profile = sceneText.analyze(text.script);
+  if (!profile) issues.push('SceneScript is outside the verified clock/calendar subset');
+  if (typeof object.font !== 'string' || !pkg.index.has(object.font)) issues.push('embedded font is missing');
+  if (object.opaquebackground === true) issues.push('opaque text background is not verified');
+  if (object.limitrows === true || object.limitwidth === true || object.limituseellipsis === true || object.blockalign === true) issues.push('advanced row/width/block layout is not verified');
+  const size = String(object.size || '').trim().split(/\s+/).map(Number);
+  if (!(size[0] > 0 && size[1] > 0 && size[0] <= 4096 && size[1] <= 4096)) issues.push('text canvas size is outside 1..4096');
+  const effects = (Array.isArray(object.effects) ? object.effects : []).filter((effect) => effect && visibleByDefault(effect.visible));
+  if (effects.length > 1) issues.push('more than one text effect is not verified');
+  for (const effect of effects) {
+    let definition = null; try { definition = jsonEntry(pkg, String(effect.file || '')); } catch {}
+    const passes = Array.isArray(definition?.passes) ? definition.passes : []; const fbos = Array.isArray(definition?.fbos) ? definition.fbos : [];
+    const targets = passes.map((pass) => pass.target || '').join('|'); const binds = (passes[1]?.bind || []).map((binding) => `${binding.index}:${binding.name}`).join(',');
+    const instance = Array.isArray(effect.passes) ? effect.passes : []; const scales = instance.map((pass) => Number(String(pass?.constantshadervalues?.scale || '').trim().split(/\s+/)[0]));
+    const valid = definition?.replacementkey === 'blur_precise' && passes.length === 2 && fbos.length === 1 && fbos[0].name === '_rt_FullCompoBuffer1' && fbos[0].format === 'rgba_backbuffer' && targets === '_rt_FullCompoBuffer1|' && binds === '0:_rt_FullCompoBuffer1,1:previous' && instance.length === 2 && scales.every((value) => Number.isFinite(value) && value >= 0.01 && value <= 2);
+    if (!valid) issues.push('text effect is outside the verified blur_precise configuration');
+  }
+  return { ok: issues.length === 0, issues, profile, effects: effects.length };
+}
+
 /** Static capability classification. It never claims support for a pass that
  * the independent renderer has not implemented; UI and scheduler use this. */
 export function inspectScenePackage(file) {
@@ -125,7 +148,7 @@ export function inspectScenePackage(file) {
   try {
     pkg = readPackageIndex(file); const scene = jsonEntry(pkg, 'scene.json'); if (!scene) throw new Error('scene.json is missing');
     const objects = Array.isArray(scene.objects) ? scene.objects : []; const renderers = new Set(); const materials = new Set(); const blockers = []; let imageObjects = 0; let particleObjects = 0; let shapeObjects = 0; let textObjects = 0; let otherObjects = 0; let effectReferences = 0; let verifiedEffectPasses = 0; let verifiedFramebuffers = 0; let animatedModels = 0; let audioObjects = 0;
-    const unsupportedShaders = new Set();
+    const unsupportedShaders = new Set(); let nativeTexts = 0; let scriptedVisibility = 0;
     const failEffect = (label, reason) => blockers.push(`effect reference ${label}: ${reason}`);
     const checkEffects = (effects) => {
       for (const effect of effects) {
@@ -166,13 +189,18 @@ export function inspectScenePackage(file) {
     };
     for (const object of objects) {
       if (!visibleByDefault(object.visible)) continue;
+      if (object.visible && typeof object.visible === 'object' && String(object.visible.script || '').trim()) scriptedVisibility += 1;
       const effects = (Array.isArray(object.effects) ? object.effects : []).filter((effect) => effect && visibleByDefault(effect.visible));
       if (effects.length) effectReferences += effects.length;
       if (Array.isArray(object.animationlayers) && object.animationlayers.length) animatedModels += 1;
       if (object.sound || object.volume !== undefined || object.startsilent !== undefined) audioObjects += 1;
+      // LiveWall is intentionally silent (D-STABILITY-1).  A sound-only
+      // object has no visual contribution, so its audio bytes are ignored
+      // rather than treated as an unimplemented visual layer.
+      if ((object.sound || object.volume !== undefined || object.startsilent !== undefined) && !object.image && !object.particle && object.shape === undefined && !Object.hasOwn(object, 'text')) continue;
       if (object.image) {
         imageObjects += 1;
-        try { if (/^models[\\/]util[\\/]fullscreenlayer\.json$/i.test(object.image)) { if (effects.length) checkEffects(effects); } else { const model = jsonEntry(pkg, object.image); if (model?.material) materials.add(model.material); if (effects.length) { const material = model?.material ? jsonEntry(pkg, model.material) : null; const basePasses = (material?.passes || []).filter((pass) => !pass.target && !pass.source); if (basePasses.length !== 1) blockers.push(`effect chain ${effects.length} reference(s) requires exactly one base material pass; found ${basePasses.length}`); else checkEffects(effects); } } }
+        try { if (/^models[\\/]util[\\/]fullscreenlayer\.json$/i.test(object.image)) { if (effects.length) checkEffects(effects); } else { const model = jsonEntry(pkg, object.image); if (model?.material) materials.add(model.material); if (effects.length) { const material = model?.material ? jsonEntry(pkg, model.material) : null; const basePasses = (material?.passes || []).filter((pass) => !pass.target && !pass.source); if (basePasses.length < 1 || basePasses.length > 4) blockers.push(`effect chain ${effects.length} reference(s) requires 1..4 base material passes; found ${basePasses.length}`); else checkEffects(effects); } } }
         catch { blockers.push('unreadable image model'); }
       } else if (object.particle) {
         if (effects.length) for (const effect of effects) failEffect(String(effect.file || '<unknown>'), 'layer effects are only supported on image layers');
@@ -190,23 +218,26 @@ export function inspectScenePackage(file) {
         // real producer in the independent renderer.
         if (object.shape === 'quad' && effects.length) { shapeObjects += 1; checkEffects(effects); }
         else blockers.push(`shape ${String(object.shape || '<missing>')} has no verified direct-draw effect`);
-      } else if (Object.hasOwn(object, 'text')) textObjects += 1;
+      } else if (Object.hasOwn(object, 'text')) {
+        textObjects += 1; const inspected = inspectTextObject(pkg, object);
+        if (inspected.ok) nativeTexts += 1; else for (const issue of inspected.issues) blockers.push(`text layer ${object.name || object.id || textObjects}: ${issue}`);
+      }
       else otherObjects += 1;
     }
     for (const name of materials) {
       try { const material = jsonEntry(pkg, name); for (const pass of material?.passes || []) { const shader = String(pass.shader || 'genericimage2'); if (!/^genericimage[234]$/.test(shader) && !/^genericparticle$/.test(shader)) unsupportedShaders.add(shader); } }
       catch { blockers.push('unreadable material'); }
     }
-    if (textObjects) blockers.push(`${textObjects} text layer(s)`);
+    if (textObjects && nativeTexts !== textObjects) blockers.push(`${textObjects - nativeTexts} text layer(s) outside verified subset`);
+    if (scriptedVisibility) blockers.push(`${scriptedVisibility} scripted visibility layer(s)`);
     if (otherObjects) blockers.push(`${otherObjects} layer(s) outside image/particle`);
     if (animatedModels) blockers.push(`${animatedModels} animated model layer(s)`);
-    if (audioObjects) blockers.push(`${audioObjects} audio layer(s)`);
     const nonSprite = [...renderers].filter((name) => name !== 'sprite'); if (nonSprite.length) blockers.push(`particle renderer ${nonSprite.join('/')}`);
     if (unsupportedShaders.size) blockers.push(`shader ${[...unsupportedShaders].join(',')}`);
     if (!objects.length) blockers.push('no scene objects');
     const uniqueBlockers = [...new Set(blockers)];
     const support = uniqueBlockers.length ? ((imageObjects || particleObjects) ? 'experimental' : 'unsupported') : 'native';
-    return { support, playable: support === 'native', quality: support === 'native' ? 'native-realtime' : support === 'experimental' ? 'base-layers-only' : 'none', blockers: uniqueBlockers, features: { packageVersion: pkg.version, entries: pkg.index.size, objects: objects.length, images: imageObjects, particles: particleObjects, shapes: shapeObjects, texts: textObjects, other: otherObjects, effects: effectReferences, verifiedEffectPasses, verifiedFramebuffers, renderers: [...renderers], materials: materials.size, unsupportedShaders: [...unsupportedShaders] } };
+    return { support, playable: support === 'native', quality: support === 'native' ? 'native-realtime' : support === 'experimental' ? 'base-layers-only' : 'none', blockers: uniqueBlockers, features: { packageVersion: pkg.version, entries: pkg.index.size, objects: objects.length, images: imageObjects, particles: particleObjects, shapes: shapeObjects, texts: textObjects, nativeTexts, other: otherObjects, effects: effectReferences, verifiedEffectPasses, verifiedFramebuffers, renderers: [...renderers], materials: materials.size, unsupportedShaders: [...unsupportedShaders], mutedAudioObjects: audioObjects } };
   } catch (error) { return { support: 'unsupported', playable: false, quality: 'none', blockers: [String(error?.message || error)], features: {} }; }
   finally { if (pkg) closePackage(pkg); }
 }

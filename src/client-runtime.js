@@ -1,7 +1,7 @@
 /** Browser-side runtime. This function is serialized and injected through CDP. */
 export function installCodexLiveWall(initialConfig) {
   const KEY = '__CODEX_LIVEWALL__';
-  const VERSION = '0.7.0';
+  const VERSION = '0.8.0';
   window[KEY]?.destroy?.();
 
   let config = { ...initialConfig };
@@ -166,7 +166,7 @@ export function installCodexLiveWall(initialConfig) {
   }
 
   async function crossfadeIn(incoming, outgoing, durationMs) {
-    if (!outgoing || durationMs <= 0) {
+    if (!outgoing || durationMs <= 0 || document.hidden) {
       incoming.style.opacity = '1';
       if (outgoing) retire(outgoing);
       return;
@@ -177,14 +177,19 @@ export function installCodexLiveWall(initialConfig) {
     incoming.style.opacity = '0';
     await new Promise((resolve) => {
       const started = performance.now();
+      let raf = 0; let finished = false;
+      const finish = () => { if (finished) return; finished = true; clearTimeout(timer); cancelAnimationFrame(raf); resolve(); };
       const step = (now) => {
-        if (destroyed) { resolve(); return; }
+        if (destroyed) { finish(); return; }
         const t = Math.max(0, Math.min(1, (now - started) / durationMs));
         incoming.style.opacity = String(easeInOut(t));
-        if (t < 1) requestAnimationFrame(step);
-        else resolve();
+        if (t < 1) raf = requestAnimationFrame(step);
+        else finish();
       };
-      requestAnimationFrame(step);
+      // rAF stops when Codex is hidden; a timer completes the fade so rotation
+      // can never remain permanently "transitioning" in the background.
+      const timer = setTimeout(finish, Math.max(50, durationMs + 80));
+      raf = requestAnimationFrame(step);
     });
     incoming.style.opacity = '1';
     retire(outgoing);
@@ -359,15 +364,18 @@ export function installCodexLiveWall(initialConfig) {
       if (video) {
         const fade = Math.max(0, Number(durationMs) || 0);
         const started = performance.now();
-        if (fade > 0) {
+        if (fade > 0 && !document.hidden) {
           await new Promise((resolve) => {
+            let raf = 0; let finished = false;
+            const finish = () => { if (finished) return; finished = true; clearTimeout(timer); cancelAnimationFrame(raf); resolve(); };
             const step = (now) => {
-              if (destroyed || !videoVisible) { resolve(); return; }
+              if (destroyed || !videoVisible) { finish(); return; }
               const t = Math.max(0, Math.min(1, (now - started) / fade));
               video.style.opacity = String(1 - easeInOut(t));
-              if (t < 1) requestAnimationFrame(step); else resolve();
+              if (t < 1) raf = requestAnimationFrame(step); else finish();
             };
-            requestAnimationFrame(step);
+            const timer = setTimeout(finish, Math.max(50, fade + 80));
+            raf = requestAnimationFrame(step);
           });
         }
         try { video.pause(); } catch {}

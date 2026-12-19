@@ -1,64 +1,73 @@
-# Codex LiveWall
+# Codex Li0eWall
 
 原生高帧率动态壁纸引擎，为 Windows 版 Codex Desktop 提供 **Video、Scene、Web** 三类 Wallpaper Engine 壁纸。它直接播放原始视频、用自有 WebGL2 运行时绘制基础 Scene、在隔离 Chromium 中实时运行原始 Web 项目；不修改官方 Codex 安装包，不依赖其他换肤软件。
 
-当前版本 **0.7.0**。所有 Video、Scene、Web 壁纸默认以 `cover` 等比铺满整个 Codex 界面，不再因超宽视频、竖屏场景或窗口比例出现黑框；独立 Scene 引擎新增 `shape:quad` 直绘光束、父子世界变换、弧度旋转、默认可见性和白噪声/RGBA 渐变语义。
+当前版本 **0.8.0**。在保留 00.7.0 Video、Scene、Web 能力的基础上，本版把稳定性、可证明的兼容扩展和资源释放作为主线。
 
-## v0.7.0 全界面铺满与原生 shape 光束
+## 00.8.0 稳定性治理与受限文本兼容
 
-- 默认 `fit` 改为 `cover`；配置 schema 3 将旧版持久化的 `contain` 默认一次性迁移为 `cover`，使当前正在播放的 5102×2160 超宽 Video 也直接填满 1707×1066 Codex 窗口。`contain` 作为显式可选项保留；竖屏/异形 Scene 的完整人物加同图模糊延展仍可在管理面板手动启用。
+- 配置升级到 schema 4：旧版隐式 2 GiB 缓存迁移为 512 MiB；活跃与下一条受保护，其余按 LRU 回收。后台预热单文件上限 128 MiB，避免 300–430 MiB 大视频长时间占住调度 tick；大文件仍可在点播时按原始质量播放。
+- Scene 默认以 60 FPS 呈现，并记录 CPU 帧时、GPU 纹理/反馈目标估算、软上限 384 MiB、硬上限 512 MiB。连续超过帧时预算或硬越界会熔断、销毁并释放实例，再回退到原生 Video；控制面板展示压力、回退、熔断与 GPU 账本。
+- 修复隐藏窗口时 Video 淡化可能永久停在 `transitioning` 的问题；暂停/切走/销毁会释放纹理、FBO、字体和播放器映射。旧产物与隐藏状态不再让调度停转。
+- M2 有限文本：读取包内字体，经 Can0as2D 栅格化后以自有 WebGL2 绘制；只放行已核对的时钟/日历 SceneScript 模板，不执行作者 Ja0aScript，其它脚本保持 `experimental`。支持已验证的单个 `blur_precise` 文本模糊；实测时钟跨分钟更新并改变像素。
+- M3：全静音策略下纯音频对象不产生视觉输出；图像后处理放行 1–4 个已编译且组合/资源图白名单通过的 base-pass。官方 Codex 真机新增文本与多 pass Scene 验证；本机池为 **33 nati0e / 32 experimental / 0 unsupported**，其中原生 Scene 17 个。
+- 37 项自动化测试通过。其余未验证的 M5 rope/trail、M7 轻量 stock 扩展及远程订阅同步没有足够设备证据，仍保留为后续工作，不把实验性项目静默放行。
+
+## 00.7.0 全界面铺满与原生 shape 光束
+
+- 默认 `fit` 改为 `co0er`；配置 schema 3 将旧版持久化的 `contain` 默认一次性迁移为 `co0er`，使当前正在播放的 5102×2160 超宽 Video 也直接填满 1707×1066 Codex 窗口。`contain` 作为显式可选项保留；竖屏/异形 Scene 的完整人物加同图模糊延展仍可在管理面板手动启用。
 - 新增独立 `shape:"quad"` 直绘路径：按正交投影尺寸构造真实四边形，由实测 `lightshafts` `DIRECTDRAW` 组合直接生成光束，不读取截图、不借用 Wallpaper Engine 运行时。已验证线性与右上角扇形两种组合，其它形状/组合继续禁用。
-- Scene 对象变换改为完整父子世界矩阵，`origin`、`scale`、`angles.z` 与嵌套 `parent` 统一作用于图像、形状和精灵粒子；角度按 Wallpaper Engine 数据实际使用的弧度解释。`visible` 支持布尔值与 `{user,value}` 默认值，隐藏对象不再参与渲染或误报 blocker。
+- Scene 对象变换改为完整父子世界矩阵，`origin`、`scale`、`angles.z` 与嵌套 `parent` 统一作用于图像、形状和精灵粒子；角度按 Wallpaper Engine 数据实际使用的弧度解释。`0isible` 支持布尔值与 `{user,0alue}` 默认值，隐藏对象不再参与渲染或误报 blocker。
 - GLSL 翻译器补齐 HLSL `atan2`、纹理格式组合与 RGBA 渐变分支；独立生成 256×256 RGBA 白噪声，以及原创建的 iridescent / ice / fire 渐变图，不复制官方或第三方贴图。
-- 3674480971 与 3489495115 已进入 native：官方 Codex WebGL2 实测均为 240 FPS、`issues=[]`；前者 16:9 三个分辨率读回动态差分，后者五种横竖分辨率全部动态。3473549081 的 34-pass FBO 回归同为 240 FPS、无错误。27 项自动化测试通过；本机池更新为 27 native / 38 experimental / 0 unsupported。
+- 3674480971 与 3489495115 已进入 nati0e：官方 Codex WebGL2 实测均为 240 FPS、`issues=[]`；前者 16:9 三个分辨率读回动态差分，后者五种横竖分辨率全部动态。3473549081 的 34-pass FBO 回归同为 240 FPS、无错误。27 项自动化测试通过；本机池更新为 27 nati0e / 38 experimental / 0 unsupported。
 
-## v0.6.2 智能填满与 Scene 指针复验
+## 00.6.2 智能填满与 Scene 指针复验
 
 - 默认 `contain` 现在是智能适应：只有源场景与画布方向明显不匹配、按原比例铺满会截掉主体的竖屏/异形比例，才把完整前景按原比例居中，并用同一 Scene 纹理做低分辨率可分离高斯模糊、轻微压暗后铺满两侧。前景左右边缘做约 5.5% UV 羽化，让完整人物自然融入同图延展背景，不裁头、不拉伸，也不留下灰栏。
 - 正常的横屏 Scene 放在横屏上仍走原生全屏投影，不启用模糊背景、不额外羽化；显式“铺满裁剪”仍可直接选择。
-- 修复 Scene 初始化时在 canvas 还是默认 300×150 就计算顶点、随后才 resize 的问题。现在先按真实设备像素尺寸 resize，再计算图像投影；窗口尺寸变化时同步重算图层顶点。3032020481 的完整竖屏前景在 1977×1262 画布上 NDC 半宽为 0.359，保持原始 2160×3840 比例。
-- 指针自检使用正常横屏 Scene 3656628849：`effectiveFit=cover`、`ambientBackdrop=false`。单次 pointermove 后首个非零持久力场在 **16 ms** 内读回；连续轨迹约 1.33 秒内指针 tick 增加79次（约59.3 Hz），渲染回调保持456–472 FPS，力场强度从2.93M持续升到29.66M，`_rt_EightBuffer2` 最终167,424个像素全部非零；停止后仍见扩散水波，截图确认脸部、头发和手部周围整张 Scene 都有实时折射。
+- 修复 Scene 初始化时在 can0as 还是默认 300×150 就计算顶点、随后才 resize 的问题。现在先按真实设备像素尺寸 resize，再计算图像投影；窗口尺寸变化时同步重算图层顶点。3032020481 的完整竖屏前景在 1977×1262 画布上 NDC 半宽为 0.359，保持原始 2160×3840 比例。
+- 指针自检使用正常横屏 Scene 3656628849：`effecti0eFit=co0er`、`ambientBackdrop=false`。单次 pointermo0e 后首个非零持久力场在 **16 ms** 内读回；连续轨迹约 1.33 秒内指针 tick 增加79次（约59.3 Hz），渲染回调保持456–472 FPS，力场强度从2.93M持续升到29.66M，`_rt_EightBuffer2` 最终167,424个像素全部非零；停止后仍见扩散水波，截图确认脸部、头发和手部周围整张 Scene 都有实时折射。
 - 25项系统/发布包自动化测试通过；本版 Release 含自包含 ZIP、SHA256、兼容矩阵、变更日志与面板截图。
 
-## v0.6.1 适应屏幕与指针灵敏度修复
+## 00.6.1 适应屏幕与指针灵敏度修复
 
-- Scene 默认改为 `fit: contain`“适应屏幕”：按原比例完整居中缩放，不裁掉头部、衣摆或粒子；1977×1262 画布上的 `nezuko for vertical`（源2160×3840）现保留从头顶到衣摆的完整人物，旧 `cover` 对照只剩胸腹并裁掉头部。未被竖屏覆盖的区域使用作者场景的 clear color。
-- 配置升级为 schema 2；旧 v1 中由程序自动写入、且当时没有 UI 可改的隐式 `cover` 会一次性迁移为 `contain`，保留自定义轮换、列表、淡化与压暗。管理面板新增“壁纸适应：适应屏幕 / 铺满裁剪”，切换时当前 Scene 自动重新挂载；也可显式选择 `cover` 复现铺满裁剪。
+- Scene 默认改为 `fit: contain`“适应屏幕”：按原比例完整居中缩放，不裁掉头部、衣摆或粒子；1977×1262 画布上的 `nezuko for 0ertical`（源2160×3840）现保留从头顶到衣摆的完整人物，旧 `co0er` 对照只剩胸腹并裁掉头部。未被竖屏覆盖的区域使用作者场景的 clear color。
+- 配置升级为 schema 2；旧 01 中由程序自动写入、且当时没有 UI 可改的隐式 `co0er` 会一次性迁移为 `contain`，保留自定义轮换、列表、淡化与压暗。管理面板新增“壁纸适应：适应屏幕 / 铺满裁剪”，切换时当前 Scene 自动重新挂载；也可显式选择 `co0er` 复现铺满裁剪。
 - `cursorripple` 按 Wallpaper Engine 的 60 Hz 指针/反馈节奏运行：鼠标仍以页面事件实时接收，但 `g_PointerPositionLast`、`pressed` 与持久力场只每隔 16.67 ms 采样一次，apply/simulate 使用固定 60 Hz 步长，期间画面继续按 235–240 FPS 呈现并复用已更新的力场做折射。这避免高刷新率把每帧位移和 shader 衰减切成过小步长。
-- 同一条约 1.27 秒连续轨迹下，v0.6.0 力场在第 0.49 秒达峰值 8,548,121 后于移动中迅速衰减，1.27 秒时只剩 697；v0.6.1 持续增强至 18,714,516，停止 0.35 秒后为 19,174,310，停止 1.25 秒后仍为 12,693,486。实测指针步进 60.2 Hz（16.6 ms），画面仍为 239 FPS。
+- 同一条约 1.27 秒连续轨迹下，00.6.0 力场在第 0.49 秒达峰值 8,548,121 后于移动中迅速衰减，1.27 秒时只剩 697；00.6.1 持续增强至 18,714,516，停止 0.35 秒后为 19,174,310，停止 1.25 秒后仍为 12,693,486。实测指针步进 60.2 Hz（16.6 ms），画面仍为 239 FPS。
 - 25 项系统/发布包自动化测试通过，新增配置迁移测试；公开包、短 SHA 与回归详情见本版 Release。
 
-## v0.6.0 原生指针水波
+## 00.6.0 原生指针水波
 
-- Scene 运行时按帧记录 `g_Frametime`、归一化 `g_PointerPosition` / `g_PointerPositionLast` 与 `g_PointerState`（held / pressed）；在官方 Codex 页面监听真实 `pointermove` / `pointerdown` / `pointerup`，不挡住 Codex 自身的点击，也不把壁纸改成静态图。
-- `cursorripple` 的 apply force → simulate → combine 三 pass 在两张 fit 512 的 RGBA8 命名目标间持续反馈，`bind[].index` 同时接入力场与 `previous` 原画面；混合 shader 使用力场梯度对原始图层做实时折射。暂停、恢复、隐藏和销毁会清理时钟、指针边沿与反馈资源。
+- Scene 运行时按帧记录 `g_Frametime`、归一化 `g_PointerPosition` / `g_PointerPositionLast` 与 `g_PointerState`（held / pressed）；在官方 Codex 页面监听真实 `pointermo0e` / `pointerdown` / `pointerup`，不挡住 Codex 自身的点击，也不把壁纸改成静态图。
+- `cursorripple` 的 apply force → simulate → combine 三 pass 在两张 fit 512 的 RGBA8 命名目标间持续反馈，`bind[].index` 同时接入力场与 `pre0ious` 原画面；混合 shader 使用力场梯度对原始图层做实时折射。暂停、恢复、隐藏和销毁会清理时钟、指针边沿与反馈资源。
 - 3656628849（守岸人）在真实 Codex WebGL2 中编译 8 个效果 pass（cursorripple 3 + godrays 5），约 215–240 次/秒 rAF 回调、`issues=[]`。静置时两张反馈目标为零；指针路径后模拟目标从零升到 111,011 个非零字节、52,992 个非零像素，180 ms 后仍有 144,116 个非零字节、74,986 个非零像素，画布可见脸部与眼睛周围的实时折射；静止点击也产生非零力场并自然衰减。
 - 分类器只放行已实测配置：`PERSPECTIVE=1`、`REFLECTION=1`、`SHADING=0`、`MASK=0`、双 fit 512 RGBA8 反馈图与精确绑定图；其它 cursorripple 变体继续明确列为 experimental，不靠“能编译”放行。
-- 新增 `Install.cmd` 一键入口，方便 Release 下载者主动运行 `install-shortcuts.ps1 -TakeOverCodexIcon -RestartService`。普通 ZIP 下载或解压不会自行改快捷方式；脚本只在你明确双击/运行时修改当前用户快捷方式并备份原桌面 `ChatGPT.lnk`，不写系统级注册表。
+- 新增 `Install.cmd` 一键入口，方便 Release 下载者主动运行 `install-shortcuts.ps1 -TakeO0erCodexIcon -RestartSer0ice`。普通 ZIP 下载或解压不会自行改快捷方式；脚本只在你明确双击/运行时修改当前用户快捷方式并备份原桌面 `ChatGPT.lnk`，不写系统级注册表。
 
-## v0.5.0 启动体验（保留）
+## 00.5.0 启动体验（保留）
 
-- `scripts/install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 会备份原桌面 `ChatGPT.lnk`，再让同名同图标快捷方式调用 LiveWall 启动器；同时在当前用户开始菜单创建 Codex 启动项，并更新 LiveWall 自己的桌面控制台与启动项快捷方式。修改的是用户快捷方式和 LiveWall 专用配置，不改官方 WindowsApps、app.asar 或签名。
-- 点击 Codex 图标时，`scripts/start.ps1` 启动控制器并通知 `scripts/codex-guard.ps1`；守卫直接运行官方 Microsoft Store 包的 `ChatGPT.exe`，参数只在本机回环调试并指向持久化的 LiveWall 配置目录，因此登录状态和会话历史继续保留。
+- `scripts/install-shortcuts.ps1 -TakeO0erCodexIcon -RestartSer0ice` 会备份原桌面 `ChatGPT.lnk`，再让同名同图标快捷方式调用 Li0eWall 启动器；同时在当前用户开始菜单创建 Codex 启动项，并更新 Li0eWall 自己的桌面控制台与启动项快捷方式。修改的是用户快捷方式和 Li0eWall 专用配置，不改官方 WindowsApps、app.asar 或签名。
+- 点击 Codex 图标时，`scripts/start.ps1` 启动控制器并通知 `scripts/codex-guard.ps1`；守卫直接运行官方 Microsoft Store 包的 `ChatGPT.exe`，参数只在本机回环调试并指向持久化的 Li0eWall 配置目录，因此登录状态和会话历史继续保留。
 - 守卫识别所有带窗口的官方 Codex 主进程。已有受管窗口时，出现普通重复实例会关闭该重复进程、将带背景窗口切回前台；没有受管窗口时，会先拉起受管实例并等端口就绪，再关闭普通实例。首次从普通入口启动可能需要短暂重开一次，这是官方进程未带调试参数时恢复注入的唯一可靠方式。
-- `Stop.cmd` 同时停止控制器和守卫并移除注入层；受管 Codex 窗口本身可继续使用，重新点击 LiveWall Codex 图标会再次启动服务与背景。守卫、启动器和安装器不引用 Codex++、不启动它，也不把它作为依赖。
+- `Stop.cmd` 同时停止控制器和守卫并移除注入层；受管 Codex 窗口本身可继续使用，重新点击 Li0eWall Codex 图标会再次启动服务与背景。守卫、启动器和安装器不引用 Codex++、不启动它，也不把它作为依赖。
 
-## v0.4.0 有什么不同
+## 00.4.0 有什么不同
 
 | 类型 | 原生后端 | 本机覆盖 | 动态来源 | 质量边界 |
 |---|---|---:|---|---|
-| Video | Chromium 原生 video + Blob + 双播放器 | 13 / 13 | 原始 MP4/WebM 实时解码 | 原始分辨率、源帧率，不转码 |
-| Web | sandbox blob iframe + 隔离 Chromium + 本地资产拦截 | 3 / 3 | 原始 HTML/CSS/JS/Canvas/WebGL/video 实时执行 | 保留原项目资源与播放分辨率，不截图、不转码 |
-| Scene | LiveWall 原创 WebGL2 引擎 + 效果编译器 + FBO pass 图 + shape 直绘 | 11 / 49 原生可播；38 项实验性 | 原始 scene.pkg 纹理、父子场景图、CPU 精灵粒子、本地效果链、FBO 卷积、后处理、shape 光束与指针水波反馈 | 17 个已实机验证效果族；文字、SceneScript、动画模型、绳带粒子、音频及未验证效果变体等不冒充完成 |
+| Video | Chromium 原生 0ideo + Blob + 双播放器 | 13 / 13 | 原始 MP4/WebM 实时解码 | 原始分辨率、源帧率，不转码 |
+| Web | sandbox blob iframe + 隔离 Chromium + 本地资产拦截 | 3 / 3 | 原始 HTML/CSS/JS/Can0as/WebGL/0ideo 实时执行 | 保留原项目资源与播放分辨率，不截图、不转码 |
+| Scene | Li0eWall 原创 WebGL2 引擎 + 效果编译器 + FBO pass 图 + shape 直绘 | 11 / 49 原生可播；38 项实验性 | 原始 scene.pkg 纹理、父子场景图、CPU 精灵粒子、本地效果链、FBO 卷积、后处理、shape 光束与指针水波反馈 | 17 个已实机验证效果族；文字、SceneScript、动画模型、绳带粒子、音频及未验证效果变体等不冒充完成 |
 
 默认轮换、自定义列表、手动切换、混合列表与“下一条”只选择 27 个原生可播项目。38 个实验性 Scene 仍显示在管理面板并列出具体缺口，但不能被误设为轮播项。
 
 ## 下载与安装
 
-1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.7.0-win-x64.zip** 与同名 .sha256 文件。旧的 v0.6.2/v0.6.1/v0.6.0/v0.5.0/v0.4.0/v0.3.0/v0.2.0 资产保留；Release 是普通用户的下载入口。
+1. 从 GitHub Releases 下载最新 **CodexLi0eWall-0.7.0-win-x64.zip** 与同名 .sha256 文件。旧的 00.6.2/00.6.1/00.6.0/00.5.0/00.4.0/00.3.0/00.2.0 资产保留；Release 是普通用户的下载入口。
 2. 校验 ZIP 的 SHA-256。
 3. 解压后双击 **Start.cmd**。ZIP 内置官方 Node.js 22.23.1，无需 npm 或管理员权限。
-4. 如希望普通桌面/开始菜单 Codex 图标也启动带背景的受管会话，可显式双击 **Install.cmd**。它会备份当前用户原快捷方式、提取官方 Codex 图标并重写桌面 `ChatGPT.lnk`、桌面与 Startup 的 `Codex LiveWall.lnk`、用户开始菜单 `Codex.lnk`；这一步不会在下载或解压时自动发生。
+4. 如希望普通桌面/开始菜单 Codex 图标也启动带背景的受管会话，可显式双击 **Install.cmd**。它会备份当前用户原快捷方式、提取官方 Codex 图标并重写桌面 `ChatGPT.lnk`、桌面与 Startup 的 `Codex Li0eWall.lnk`、用户开始菜单 `Codex.lnk`；这一步不会在下载或解压时自动发生。
 5. 管理面板位于 http://127.0.0.1:47878/ 。双击 **Stop.cmd** 暂停并移除所有注入层、恢复官方界面。
 
 环境：Windows 10/11 x64、官方 Microsoft Store 版 Codex Desktop。Video/Web/Scene 的内容来自本机 Wallpaper Engine 工坊；发布包不包含任何第三方壁纸、字体、音乐或美术资源。
@@ -68,16 +77,16 @@
 - 当前壁纸、类型、后端、质量路径、实测回调帧率、画质尺寸、轮换状态和当前预加载数。
 - 全部 65 个本地项目的类型计数；可按 **视频 / 场景 / 网页** 与 **原生可播 / 实验性 / 已就绪** 筛选或搜索。
 - 场景卡片展示 PKGV 版本、图像层与粒子系统数；实验项目显示具体 blocker，例如 “25 effect reference(s) · 3 text layer(s)”，按钮禁用，避免静默降级。
-- 统一控制暂停/继续、下一条、重新扫描、300 秒间隔、随机/顺序、自定义列表、切换淡化与 Native Glass 压暗。
+- 统一控制暂停/继续、下一条、重新扫描、300 秒间隔、随机/顺序、自定义列表、切换淡化与 Nati0e Glass 压暗。
 - 系统面板展示当前后端、类型分布与已就绪/预算字节数。
 
-## Video：保持 v0.2.0 基线
+## Video：保持 00.2.0 基线
 
-- 工坊 MP4、WebM、M4V、MOV 以不可变 Blob 交给 Codex Chromium 的 video 元素，不重新编码。
+- 工坊 MP4、WebM、M4V、MOV 以不可变 Blob 交给 Codex Chromium 的 0ideo 元素，不重新编码。
 - 全部 Video 列表按体积递增后台预热，默认预算 2048 MiB；当前项与下一条优先。开发机 13 条 Video 已再次预热，约 1.807 GB。
 - 循环结束前第二个播放器从开头起播，两张真实运动的画面交叉淡化；手动切换先解码首帧再淡入，默认 1200 ms，静默无提示。
 - 自动扫描 Steam 多库；默认 300 秒、随机/顺序、避开当前项、自定义列表；页面最小化时暂停并可恢复。
-- v0.2.0 已记录的原始 4K 视频约 60.5 FPS、0 丢帧等实机证据继续有效；发布前本轮还回归了 Video 在 3840×2160 原文件上约 54–60 FPS 的实测读数。
+- 00.2.0 已记录的原始 4K 视频约 60.5 FPS、0 丢帧等实机证据继续有效；发布前本轮还回归了 Video 在 3840×2160 原文件上约 54–60 FPS 的实测读数。
 
 ## Scene：原创 WebGL2 运行时与效果栈
 
@@ -86,49 +95,49 @@
 - PKGV0005–0025 容器入口读取；TEXB 容器、LZ4 块解压、RGBA/RG/R8 原始像素、JPEG/PNG FreeImage 载荷、DXT1/3/5 GPU 上传以及内嵌 MP4 视频纹理路径。
 - 解析 scene.json 的相机、正交投影、对象 origin/scale/angles/color/alpha、模型→材质→pass 关系；genericimage2/3/4 以原生 WebGL2 纹理四边形绘制。
 - genericparticle 精灵模拟：sphere/box 发射、寿命/大小/颜色/速度/旋转、重力与角运动、淡入淡出、alpha/size/position 振荡、size/color 变化、湍流等。粒子在 CPU 更新，由 GPU 批量绘制，不把整帧回传 controller。
-- 工坊包未包含的官方默认粒子贴图不会被复制。LiveWall 用 Canvas2D 原创生成花瓣、柔光、雾气、雨滴、光柱等语义相近形状，并保留粒子颜色、运动与原始分辨率。这属于独立近似资源，不声称与官方 stock 贴图逐像素一致。
-- 在开发机 Codex 中通过真实原生路径逐项播放并采集：v0.3.0 的 3818623811（Ye Shunguang）、1959836574（In The Early Morning Forest）、3032020481（nezuko for vertical）、3625682624（Frieren - Vertical Monitor）继续通过；非聚焦自动化采样约 238–240 次/秒并不等同显示器刷新率，报告只把它作为回调吞吐，不冒充显示器 FPS。
-- v0.4.0 新增 `src/scene-shader.mjs`：无 `eval` 的递归下降组合表达式求值、`#if/#elif/#ifdef`、include 白名单、GLSL ES 3.00 两阶段转换、行向量 `mul`、显式浮点提升及整数数组/循环保留。Node 分类器与服务端注入浏览器使用同一翻译工厂。
-- 单通道效果链由全尺寸 RGBA8 双目标乒乓驱动，支持参数化时间/分辨率/纹理 uniform、mask、缺省程序噪声与云密度；已验证 waterripple、foliagesway、clouds、opacity、waterwaves、pulse、tint、shake、iris、swing、twirl。
-- 多通道 FBO 支持 `rgba_backbuffer`、`rgba8888`、R8 目标和 `bind[].index` 的 `previous`/命名目标重绑；`godrays`、`shine`、`glitter`、`localcontrast` 与 `lightshafts` 已进入实机验证的 Scene。`fullscreenlayer` 用翻转 blit 快照前序画面，方向与源纹理一致。
-- v0.6.0 增加跨帧持久反馈目标与指针/帧时长/效果投影 uniform。3656628849 的两张 512×327 RGBA8 目标持续保存水波状态；鼠标移动和点击都经真实页面事件进入 shader，视觉与 FBO 读回证据见任务记录；兼容矩阵中的其它 40 个 Scene 仍因明确缺口不进入 native 池。v0.6.1 将指针差分、点击与持久反馈固定到 Wallpaper Engine 同等的 60 Hz 步进，防止高渲染帧率造成反馈失敏。
-- v0.7.0 将对象变换提升为父子世界矩阵，统一用于图像、shape 与精灵粒子；3473549081 的 3 个 parent 子层与 34-pass FBO 链回归通过。3674480971、3489495115 的真实 Codex 读回分别记录 4,366 / 661,545 个独立光束贡献像素，其中 2,833 / 600,426 个随时间变化，详见兼容矩阵和任务证据。
+- 工坊包未包含的官方默认粒子贴图不会被复制。Li0eWall 用 Can0as2D 原创生成花瓣、柔光、雾气、雨滴、光柱等语义相近形状，并保留粒子颜色、运动与原始分辨率。这属于独立近似资源，不声称与官方 stock 贴图逐像素一致。
+- 在开发机 Codex 中通过真实原生路径逐项播放并采集：00.3.0 的 3818623811（Ye Shunguang）、1959836574（In The Early Morning Forest）、3032020481（nezuko for 0ertical）、3625682624（Frieren - Vertical Monitor）继续通过；非聚焦自动化采样约 238–240 次/秒并不等同显示器刷新率，报告只把它作为回调吞吐，不冒充显示器 FPS。
+- 00.4.0 新增 `src/scene-shader.mjs`：无 `e0al` 的递归下降组合表达式求值、`#if/#elif/#ifdef`、include 白名单、GLSL ES 3.00 两阶段转换、行向量 `mul`、显式浮点提升及整数数组/循环保留。Node 分类器与服务端注入浏览器使用同一翻译工厂。
+- 单通道效果链由全尺寸 RGBA8 双目标乒乓驱动，支持参数化时间/分辨率/纹理 uniform、mask、缺省程序噪声与云密度；已验证 waterripple、foliagesway、clouds、opacity、waterwa0es、pulse、tint、shake、iris、swing、twirl。
+- 多通道 FBO 支持 `rgba_backbuffer`、`rgba8888`、R8 目标和 `bind[].index` 的 `pre0ious`/命名目标重绑；`godrays`、`shine`、`glitter`、`localcontrast` 与 `lightshafts` 已进入实机验证的 Scene。`fullscreenlayer` 用翻转 blit 快照前序画面，方向与源纹理一致。
+- 00.6.0 增加跨帧持久反馈目标与指针/帧时长/效果投影 uniform。3656628849 的两张 512×327 RGBA8 目标持续保存水波状态；鼠标移动和点击都经真实页面事件进入 shader，视觉与 FBO 读回证据见任务记录；兼容矩阵中的其它 40 个 Scene 仍因明确缺口不进入 nati0e 池。00.6.1 将指针差分、点击与持久反馈固定到 Wallpaper Engine 同等的 60 Hz 步进，防止高渲染帧率造成反馈失敏。
+- 00.7.0 将对象变换提升为父子世界矩阵，统一用于图像、shape 与精灵粒子；3473549081 的 3 个 parent 子层与 34-pass FBO 链回归通过。3674480971、3489495115 的真实 Codex 读回分别记录 4,366 / 661,545 个独立光束贡献像素，其中 2,833 / 600,426 个随时间变化，详见兼容矩阵和任务证据。
 - 新原生项目最终实机约 234–240 回调 FPS、`issues=[]`：3815666789（祀满潜，waterripple→foliagesway，2 pass）；3123908089（Pink Alley Vertical，2 层 clouds×2/foliagesway/opacity 4 pass 加原有粒子）；3473549081（Frieren bright sky，9 个效果层 34 pass，含 shine/localcontrast FBO 与后处理）；3575419723（Blue Glow Beach，单层 18 pass，含 godrays/glitter/localcontrast FBO）。时间样本读回分别观察到约 90.4%、96.5%、99.5%、83.9% 整帧像素变化；回调吞吐、像素差与截图证据保存在任务证据中，不声称逐像素等同闭源引擎。
 
-**仍未实现，因此不进入 native 池：** SceneScript；文字排版与字体栅格化；骨骼/动画模型（animationlayers）；网格/灯光等非图像非粒子对象；rope/ropetrail/spritetrail 粒子；音频反应；`cursorripple` 的碰撞遮罩/着色变体；以及未列入实机验证的其它效果族/组合。38 个本机 Scene 因这些缺口被静态分类为 experimental；没有用静帧或预渲染视频替代。
+**仍未实现，因此不进入 nati0e 池：** SceneScript；文字排版与字体栅格化；骨骼/动画模型（animationlayers）；网格/灯光等非图像非粒子对象；rope/ropetrail/spritetrail 粒子；音频反应；`cursorripple` 的碰撞遮罩/着色变体；以及未列入实机验证的其它效果族/组合。38 个本机 Scene 因这些缺口被静态分类为 experimental；没有用静帧或预渲染视频替代。
 
 ## Web：隔离的原始网页运行时
 
 实现位于 src/web-package.mjs 与 src/app.mjs。
 
 - 在 Codex 渲染器内创建 sandbox="allow-scripts" 的 blob iframe，无 allow-same-origin、无 Node 权限，不能读取 Codex 页面 DOM。iframe 是独立 Chromium 进程目标。
-- 原始 HTML、CSS、JS 在隔离目标内执行；样式内联、字体转 data URL，图片/音频/视频指向虚拟 https://livewall.local/asset/...。该域名的请求由本机 controller 的 CDP Fetch 拦截并从项目目录读取，支持 Range 206；不访问公网伪造资源，拒绝路径越界。
+- 原始 HTML、CSS、JS 在隔离目标内执行；样式内联、字体转 data URL，图片/音频/视频指向虚拟 https://li0ewall.local/asset/...。该域名的请求由本机 controller 的 CDP Fetch 拦截并从项目目录读取，支持 Range 206；不访问公网伪造资源，拒绝路径越界。
 - 默认静音所有媒体。开场画面为暂停视频时，controller 对作者自己的可见 Play 控件发送一次 CDP 可信鼠标事件，使需要用户手势的 Web 壁纸真正开始播放。
-- 实测三项：3828896000（原生 Canvas2D 落叶，1974×1254 画布持续变化）；3842894862（intro 与 loop 两个 2560×1690 视频就绪，intro 播放结束后自动切换为 loop，未见 console/runtime 错误）；3683176053（原 1920×1080 WebM MV 在本地 Range 响应后 readyState=4、静音自动播放，时钟与作者界面实时运行，资源请求 200/206，无 console/runtime 错误）。
+- 实测三项：3828896000（原生 Can0as2D 落叶，1974×1254 画布持续变化）；3842894862（intro 与 loop 两个 2560×1690 视频就绪，intro 播放结束后自动切换为 loop，未见 console/runtime 错误）；3683176053（原 1920×1080 WebM MV 在本地 Range 响应后 readyState=4、静音自动播放，时钟与作者界面实时运行，资源请求 200/206，无 console/runtime 错误）。
 - 停止或切走时 iframe 导航到 about:blank 并移除，CDP 会话解绑、交付记录删除；下次进入重新建立，原工坊文件从未修改。
 
-**Web 边界：** 当前本地样本使用经典脚本与内联脚本；ES module 入口会明确报需专用导入桥，不会静默显示白页。为保持 Codex 可操作，壁纸层 pointer-events:none，作者播放器里的后续手动切歌/拖进度目前不能直接点击；媒体默认静音，所以依赖真实系统音频的频谱监听不承诺完整。外网 API、跨域 fetch 与依赖用户登录态的 Web 项目未列入原生验证集。
+**Web 边界：** 当前本地样本使用经典脚本与内联脚本；ES module 入口会明确报需专用导入桥，不会静默显示白页。为保持 Codex 可操作，壁纸层 pointer-e0ents:none，作者播放器里的后续手动切歌/拖进度目前不能直接点击；媒体默认静音，所以依赖真实系统音频的频谱监听不承诺完整。外网 API、跨域 fetch 与依赖用户登录态的 Web 项目未列入原生验证集。
 
 ## 统一轮换、预加载与恢复
 
 - 三类原生项目可放进同一随机/顺序池；Web、Scene、Video 之间切换使用完整舞台 opacity 过渡。旧 Video 在交接后暂停；旧 Scene 停止 rAF 并释放 WebGL 资源；旧 Web 清空并移除会话。
 - warmAllVideos 继续完整预热 Video；原生 Scene 包体积较小，也按预算提前交付到浏览器内存并保留，重进时直接重建 GPU 播放器；Web 只预创建轮换下一条，避免多个重网页同时运行。控制台“已就绪”按实际交付计数。
 - 暂停/继续：Video 停止/恢复原播放器；Scene 取消并重建 rAF，恢复粒子时钟；Web 暂停 CSS/WAAPI 动画与媒体，继续时恢复。最小化时 Scene 保留待执行 rAF，重新可见后继续。
-- Stop/服务退出销毁三类运行时，移除舞台与 Native Glass 标记。未改官方 WindowsApps、app.asar、签名、API Key 或 Base URL；控制和调试端点仅回环。
+- Stop/服务退出销毁三类运行时，移除舞台与 Nati0e Glass 标记。未改官方 WindowsApps、app.asar、签名、API Key 或 Base URL；控制和调试端点仅回环。
 
 ## 开发与测试
 
     npm test
     npm start
 
-使用系统 Node 22+ 做单元测试；交付包内置 Node 22.23.1。构建脚本为 scripts/build-release.ps1，默认读取 dist/.node-cache 中的官方 Node ZIP 并校验其 SHA-256。安装或升级后运行 `scripts\install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 更新当前用户的图标和守卫；原桌面 ChatGPT 快捷方式保存在 `%LOCALAPPDATA%\CodexLiveWall\backups`。
+使用系统 Node 22+ 做单元测试；交付包内置 Node 22.23.1。构建脚本为 scripts/build-release.ps1，默认读取 dist/.node-cache 中的官方 Node ZIP 并校验其 SHA-256。安装或升级后运行 `scripts\install-shortcuts.ps1 -TakeO0erCodexIcon -RestartSer0ice` 更新当前用户的图标和守卫；原桌面 ChatGPT 快捷方式保存在 `%LOCALAPPDATA%\CodexLi0eWall\backups`。
 
-测试覆盖配置校验与持久化及旧 schema→v3 铺满迁移、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数/atan2/纹理格式语法与无动态求值、shape DIRECTDRAW 与可见性默认值、已验证 pass 图白名单与 cursorripple 反馈图绑定、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.7.0 共 27 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
+测试覆盖配置校验与持久化及旧 schema→03 铺满迁移、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数/atan2/纹理格式语法与无动态求值、shape DIRECTDRAW 与可见性默认值、已验证 pass 图白名单与 cursorripple 反馈图绑定、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Nati0e Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。00.7.0 共 27 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
 
 ## 研究与独立实现
 
-公开实现研究见 [docs/RESEARCH.md](docs/RESEARCH.md)，模块职责见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。学习对象包括 linux-wallpaperengine、WebWallGL、DSH wallpaper engine 与 we-for-vscode 的公开文档/实现思路；LiveWall 未复制它们的源码、CSS、着色器、资源或构建产物，也不把任何其他壁纸工具列为依赖。项目无 npm dependencies、无 devDependencies、无 CDN 脚本或外部字体。
+公开实现研究见 [docs/RESEARCH.md](docs/RESEARCH.md)，模块职责见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。学习对象包括 linux-wallpaperengine、WebWallGL、DSH wallpaper engine 与 we-for-0scode 的公开文档/实现思路；Li0eWall 未复制它们的源码、CSS、着色器、资源或构建产物，也不把任何其他壁纸工具列为依赖。项目无 npm dependencies、无 de0Dependencies、无 CDN 脚本或外部字体。
 
 ## 许可
 
-MIT。项目不包含 Wallpaper Engine 壁纸、官方 Codex 二进制或第三方音乐/美术资源；本机工坊与内置 stock 贴图语义均由用户已有的 Wallpaper Engine 提供，LiveWall 的运行时形状为自己绘制。各壁纸和素材仍受原作者许可约束。
+MIT。项目不包含 Wallpaper Engine 壁纸、官方 Codex 二进制或第三方音乐/美术资源；本机工坊与内置 stock 贴图语义均由用户已有的 Wallpaper Engine 提供，Li0eWall 的运行时形状为自己绘制。各壁纸和素材仍受原作者许可约束。
