@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+/** Regenerate docs/COMPATIBILITY.md from the read-only Workshop scan. */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { scanWallpaperLibrary } from '../src/library.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const library = scanWallpaperLibrary();
+const byType = (type) => library.items.filter((item) => item.type === type);
+const clean = (value) => String(value ?? '').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+const row = (cells) => `| ${cells.map((cell) => String(cell).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')).join(' | ')} |`;
+const header = (labels) => [row(labels), row(labels.map(() => '---'))];
+
+const lines = [
+  '# Codex LiveWall v0.4.0 兼容性矩阵',
+  '',
+  '> 由 `node scripts/report-compatibility.mjs` 从本机只读扫描生成；不会上传或修改工坊文件。原生项目才进入选择、轮换与预热。实验性项目保留在库中用于透明诊断，不执行近似回退。',
+  '',
+  '## 汇总',
+  '',
+  `- 扫描项目：${library.items.length}（Video ${byType('video').length}、Scene ${byType('scene').length}、Web ${byType('web').length}；非壁纸预设不进入库）`,
+  `- 原生可播：${library.counts.native}（Video ${byType('video').filter((item) => item.playable).length}、Scene ${byType('scene').filter((item) => item.playable).length}、Web ${byType('web').filter((item) => item.playable).length}）`,
+  `- 实验性：${library.counts.experimental}，全部为仍有未实现能力的 Scene，默认禁用`,
+  `- 不支持：${library.counts.unsupported}`,
+  '',
+  'Scene 原生判定 = 包内实际 shader 经无 `eval` 翻译器预处理 + 已实机验证的效果族/组合/资源 pass 图匹配 + 真实 Codex WebGL2 编译、绘制、读回像素和人工截图检查。名称不等于保证：结构或组合偏离已验证实现时仍为 experimental。',
+  '',
+  '已验证效果族：`waterripple`、`foliagesway`、`clouds`、`opacity`、`waterwaves`、`pulse`、`shine`、`tint`、`shake`、`iris`、`swing`、`twirl`、`localcontrast`、`godrays`、`glitter`、`lightshafts`。其中 `godrays`、`shine`、`glitter`、`localcontrast` 使用多通道 FBO；`fullscreenlayer` 支持对已绘制画面做后处理。',
+  '',
+  '## Video',
+  '',
+  ...header(['Workshop ID', '标题', '后端状态', '质量路径', '能力/缺口']),
+  ...byType('video').map((item) => row([item.id, clean(item.title), item.support, item.playable ? '原始文件直通（native-video）' : '不可播', item.playable ? '—' : clean((item.blockers || []).join('; '))])),
+  '',
+  '## Scene',
+  '',
+  ...header(['Workshop ID', '标题', '后端状态', '质量路径', '能力/缺口']),
+  ...byType('scene').map((item) => {
+    if (item.support === 'native') {
+      const features = item.features || {}; const effectPath = features.effects ? `实时效果链 ${features.verifiedEffectPasses} pass / ${features.verifiedFramebuffers || 0} FBO` : '基础图层 / CPU 精灵粒子';
+      return row([item.id, clean(item.title), 'native', `${effectPath}（native-realtime）`, '—']);
+    }
+    const blockers = (item.blockers || []).map(clean).join('；'); return row([item.id, clean(item.title), item.support, item.support === 'experimental' ? 'experimental，默认禁用' : 'none', blockers]);
+  }),
+  '',
+  '## Web',
+  '',
+  ...header(['Workshop ID', '标题', '后端状态', '质量路径', '能力/缺口']),
+  ...byType('web').map((item) => row([item.id, clean(item.title), item.support, item.playable ? '隔离 Chromium OOPIF 实时执行（native-web）' : '不可播', item.playable ? '原始资源实时运行；交互转发、系统音频输出与 ES module 导入桥仍是 W1 的边界' : clean((item.blockers || []).join('; '))])),
+  '',
+  '## v0.4.0 原生 Scene 证据摘要',
+  '',
+  '| Workshop ID | 本轮验证路径 | 观察 |',
+  '| --- | --- | --- |',
+  '| 3815666789 | 单通道 waterripple → foliagesway | 真实 Codex WebGL2，2 pass；约 234–240 回调 FPS；T=0.2/2.2 s 读回约 90.4% 像素变化；截图核对 |',
+  '| 3123908089 | 2 层 4 pass：clouds ×2、foliagesway、opacity；已有粒子 | 约 234–240 回调 FPS；云层输出约 48.2% 像素变化，另一层约 96.2%；截图核对 |',
+  '| 3473549081 | 9 个效果层 34 pass；pulse、waterwaves、tint、opacity、swing、shake、iris、twirl、shine FBO、localcontrast FBO；fullscreenlayer 后处理 | 约 234–240 回调 FPS；整帧 T=0.2/5.2 s 约 99.5% 像素变化；截图核对；postprocess 经翻转 blit 保持方向 |',
+  '| 3575419723 | 18 pass 单层链；godrays FBO、waterripple ×3、foliagesway、glitter R8 FBO ×2、lightshafts、localcontrast FBO | 约 234–240 回调 FPS；整帧 T=0.2/2.2 s 约 83.9% 像素变化、平均 RGB 绝对差约 3.30/255；截图核对 |',
+  '',
+  '读回像素只证明实时输出确实随时间变化及调用吞吐；不等于显示器刷新率，也不替代与 Wallpaper Engine 的逐像素视觉回归。当前矩阵只把已实机检查的效果组合计为 native；未知组合、交互 `cursorripple` 与其余缺口继续显式禁用。',
+  '',
+  '## 仍未支持（41 项 experimental 的主要原因）',
+  '',
+  '- 文字 / 字体原生排版、SceneScript、animationlayers / 骨骼动画、rope / ropetrail / spritetrail 与音频反应；依赖这些能力的 Scene 不会因为其他效果可运行而放行。',
+  '- `cursorripple` 的指针投影与交互反馈尚未验证；相关 Scene 仍为 experimental。',
+  '- Web 的作者控件输入转发、系统音频输出、ES module 导入桥与外网 CORS 仍在 W1 评估中；默认保持静音与 Codex DOM 隔离。',
+  ''
+];
+
+const output = path.join(root, 'docs', 'COMPATIBILITY.md');
+fs.writeFileSync(output, `${lines.join('\n')}\n`, 'utf8');
+console.log(`Wrote ${output}: ${library.counts.native} native, ${library.counts.experimental} experimental, ${library.counts.unsupported} unsupported`);

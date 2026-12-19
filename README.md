@@ -2,21 +2,21 @@
 
 原生高帧率动态壁纸引擎，为 Windows 版 Codex Desktop 提供 **Video、Scene、Web** 三类 Wallpaper Engine 壁纸。它直接播放原始视频、用自有 WebGL2 运行时绘制基础 Scene、在隔离 Chromium 中实时运行原始 Web 项目；不修改官方 Codex 安装包，不依赖其他换肤软件。
 
-当前版本 **0.3.0**。Video 与 Native Glass 保持 v0.2.0 的质量基线；Scene 与 Web 的覆盖范围、质量路径和仍有缺口的能力在下方及 [兼容性矩阵](docs/COMPATIBILITY.md) 中逐项公开。
+当前版本 **0.4.0**。Video 与 Native Glass 保持 v0.2.0 的质量基线；本版在 v0.3.0 的 Scene/Web 基础上加入原创 Scene 效果翻译器、单通道效果链、多通道 FBO 与全屏后处理。覆盖范围、质量路径和仍有缺口的能力在下方及 [兼容性矩阵](docs/COMPATIBILITY.md) 中逐项公开。
 
-## v0.3.0 有什么不同
+## v0.4.0 有什么不同
 
 | 类型 | 原生后端 | 本机覆盖 | 动态来源 | 质量边界 |
 |---|---|---:|---|---|
 | Video | Chromium 原生 video + Blob + 双播放器 | 13 / 13 | 原始 MP4/WebM 实时解码 | 原始分辨率、源帧率，不转码 |
 | Web | sandbox blob iframe + 隔离 Chromium + 本地资产拦截 | 3 / 3 | 原始 HTML/CSS/JS/Canvas/WebGL/video 实时执行 | 保留原项目资源与播放分辨率，不截图、不转码 |
-| Scene | LiveWall 原创 WebGL2 基础引擎 | 4 / 49 原生可播；45 项实验性 | 原始 scene.pkg 纹理、场景图与 CPU 精灵粒子模拟 | 基础层原生实时；未实现的 HLSL/FBO 效果、文字、动画模型等不冒充完成 |
+| Scene | LiveWall 原创 WebGL2 引擎 + 效果编译器 + FBO pass 图 | 8 / 49 原生可播；41 项实验性 | 原始 scene.pkg 纹理、场景图、CPU 精灵粒子、本地效果链、FBO 卷积与后处理 | 16 个已实机验证效果族；文字、SceneScript、动画模型、绳带粒子、音频与指针交互等不冒充完成 |
 
-默认轮换、自定义列表、手动切换、混合列表与“下一条”只选择 20 个原生可播项目。45 个实验性 Scene 仍显示在管理面板并列出具体缺口，但不能被误设为轮播项。
+默认轮换、自定义列表、手动切换、混合列表与“下一条”只选择 24 个原生可播项目。41 个实验性 Scene 仍显示在管理面板并列出具体缺口，但不能被误设为轮播项。
 
 ## 下载与安装
 
-1. 从 GitHub Releases 下载 **CodexLiveWall-0.3.0-win-x64.zip** 与同名 .sha256 文件。仓库源码不提交 dist 二进制，Release 是普通用户的下载入口。
+1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.4.0-win-x64.zip** 与同名 .sha256 文件。旧的 v0.3.0/v0.2.0 资产保留；Release 是普通用户的下载入口。
 2. 校验 ZIP 的 SHA-256。
 3. 解压后双击 **Start.cmd**。ZIP 内置官方 Node.js 22.23.1，无需 npm 或管理员权限。
 4. 管理面板位于 http://127.0.0.1:47878/ 。双击 **Stop.cmd** 暂停并移除所有注入层、恢复官方界面。
@@ -39,17 +39,21 @@
 - 自动扫描 Steam 多库；默认 300 秒、随机/顺序、避开当前项、自定义列表；页面最小化时暂停并可恢复。
 - v0.2.0 已记录的原始 4K 视频约 60.5 FPS、0 丢帧等实机证据继续有效；发布前本轮还回归了 Video 在 3840×2160 原文件上约 54–60 FPS 的实测读数。
 
-## Scene：原创 WebGL2 基础运行时
+## Scene：原创 WebGL2 运行时与效果栈
 
-实现位于 src/scene-runtime.js；Node 侧只读能力检查位于 src/scene-package.mjs。
+实现位于 src/scene-runtime.js、src/scene-shader.mjs；Node 侧只读能力检查位于 src/scene-package.mjs。
 
 - PKGV0005–0025 容器入口读取；TEXB 容器、LZ4 块解压、RGBA/RG/R8 原始像素、JPEG/PNG FreeImage 载荷、DXT1/3/5 GPU 上传以及内嵌 MP4 视频纹理路径。
 - 解析 scene.json 的相机、正交投影、对象 origin/scale/angles/color/alpha、模型→材质→pass 关系；genericimage2/3/4 以原生 WebGL2 纹理四边形绘制。
 - genericparticle 精灵模拟：sphere/box 发射、寿命/大小/颜色/速度/旋转、重力与角运动、淡入淡出、alpha/size/position 振荡、size/color 变化、湍流等。粒子在 CPU 更新，由 GPU 批量绘制，不把整帧回传 controller。
 - 工坊包未包含的官方默认粒子贴图不会被复制。LiveWall 用 Canvas2D 原创生成花瓣、柔光、雾气、雨滴、光柱等语义相近形状，并保留粒子颜色、运动与原始分辨率。这属于独立近似资源，不声称与官方 stock 贴图逐像素一致。
-- 在开发机 Codex 中通过真实原生路径逐项播放并采集：3818623811（Ye Shunguang）、1959836574（In The Early Morning Forest）、3032020481（nezuko for vertical）、3625682624（Frieren - Vertical Monitor）。画布为当前 1974×1254 物理像素；非聚焦自动化采样约 238–240 次/秒并不等同显示器刷新率，报告只把它作为回调吞吐，不冒充显示器 FPS。303 的风铃状背景与飘落粒子、195 的森林/雾/光斑/萤火粒子均由实时循环生成；381 原始项目本身是静态图层，不伪称动态。
+- 在开发机 Codex 中通过真实原生路径逐项播放并采集：v0.3.0 的 3818623811（Ye Shunguang）、1959836574（In The Early Morning Forest）、3032020481（nezuko for vertical）、3625682624（Frieren - Vertical Monitor）继续通过；非聚焦自动化采样约 238–240 次/秒并不等同显示器刷新率，报告只把它作为回调吞吐，不冒充显示器 FPS。
+- v0.4.0 新增 `src/scene-shader.mjs`：无 `eval` 的递归下降组合表达式求值、`#if/#elif/#ifdef`、include 白名单、GLSL ES 3.00 两阶段转换、行向量 `mul`、显式浮点提升及整数数组/循环保留。Node 分类器与服务端注入浏览器使用同一翻译工厂。
+- 单通道效果链由全尺寸 RGBA8 双目标乒乓驱动，支持参数化时间/分辨率/纹理 uniform、mask、缺省程序噪声与云密度；已验证 waterripple、foliagesway、clouds、opacity、waterwaves、pulse、tint、shake、iris、swing、twirl。
+- 多通道 FBO 支持 `rgba_backbuffer`、`rgba8888`、R8 目标和 `bind[].index` 的 `previous`/命名目标重绑；`godrays`、`shine`、`glitter`、`localcontrast` 与 `lightshafts` 已进入实机验证的 Scene。`fullscreenlayer` 用翻转 blit 快照前序画面，方向与源纹理一致。
+- 新原生项目最终实机约 234–240 回调 FPS、`issues=[]`：3815666789（祀满潜，waterripple→foliagesway，2 pass）；3123908089（Pink Alley Vertical，2 层 clouds×2/foliagesway/opacity 4 pass 加原有粒子）；3473549081（Frieren bright sky，9 个效果层 34 pass，含 shine/localcontrast FBO 与后处理）；3575419723（Blue Glow Beach，单层 18 pass，含 godrays/glitter/localcontrast FBO）。时间样本读回分别观察到约 90.4%、96.5%、99.5%、83.9% 整帧像素变化；回调吞吐、像素差与截图证据保存在任务证据中，不声称逐像素等同闭源引擎。
 
-**明确未实现，因此不进入 native 池：** HLSL/FBO 效果链与后处理、SceneScript、文字排版与字体栅格化、骨骼/动画模型（animationlayers）、网格/灯光等非图像非粒子对象、rope/ropetrail/spritetrail 粒子、音频反应、鼠标交互效果。45 个本机 Scene 因这些缺口被静态分类为 experimental；没有用静帧或预渲染视频替代。
+**仍未实现，因此不进入 native 池：** `cursorripple` 所需的指针投影/交互反馈；SceneScript；文字排版与字体栅格化；骨骼/动画模型（animationlayers）；网格/灯光等非图像非粒子对象；rope/ropetrail/spritetrail 粒子；音频反应；以及未列入实机验证的其它效果族/组合。41 个本机 Scene 因这些缺口被静态分类为 experimental；没有用静帧或预渲染视频替代。
 
 ## Web：隔离的原始网页运行时
 
@@ -77,7 +81,7 @@
 
 使用系统 Node 22+ 做单元测试；交付包内置 Node 22.23.1。构建脚本为 scripts/build-release.ps1，默认读取 dist/.node-cache 中的官方 Node ZIP 并校验其 SHA-256。
 
-测试覆盖配置校验与持久化、Video 扫描与大小限制、PKGV 索引与能力分类、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性。v0.3.0 共 16 项自动化测试通过；另有实机矩阵证据与本机兼容性盘点保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
+测试覆盖配置校验与持久化、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数语法与无动态求值、已验证 pass 图白名单、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性。v0.4.0 共 20 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
 
 ## 研究与独立实现
 

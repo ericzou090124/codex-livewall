@@ -4,11 +4,13 @@ import crypto from 'node:crypto';
 import { CdpConnection, discoverCodexTarget } from './cdp.mjs';
 import { installCodexLiveWall } from './client-runtime.js';
 import { installSceneRuntime } from './scene-runtime.js';
+import { sceneShaderCompiler } from './scene-shader.mjs';
 import { prepareWebPackage, readWebAsset, WEB_ASSET_ORIGIN } from './web-package.mjs';
 import { scanWallpaperLibrary } from './library.mjs';
 import { VERSION } from './paths.mjs';
 
 const CHUNK_BYTES = 256 * 1024;
+const SCENE_RUNTIME_BUILD = '0.4.0-effects.1';
 const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' };
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
@@ -184,7 +186,7 @@ export class LiveWallService {
   async injectRuntime() {
     const config = this.runtimeConfig(this.configStore.value);
     const result = await this.connection.evaluate(`(${installCodexLiveWall.toString()})(${JSON.stringify(config)})`);
-    const scene = await this.connection.evaluate(`(${installSceneRuntime.toString()})()`);
+    const scene = await this.connection.evaluate(`(${installSceneRuntime.toString()})(${sceneShaderCompiler.toString()})`);
     this.runtimeInjected = true; this.delivered.clear(); this.external = null; this.webSessions.clear(); this.videoRuntime = result; this.lastRuntime = result;
     this.log(`renderer runtimes injected (video ${result.version}, scene ${scene.version}, mode ${result.mode})`); return result;
   }
@@ -201,12 +203,14 @@ export class LiveWallService {
       return { ...base, ...(detail || {}), activeId: ext.id, type: 'scene', backend: detail?.backend || 'livewall-scene-gl', quality: detail?.quality || 'native-realtime', paused: detail?.paused ?? ext.paused, hidden: false, transitioning: false, loopScheduled: false, cacheIds: base.cacheIds || [], lastReason: ext.reason, lastError: detail?.lastError || lastError, measuredFps: detail?.measuredFps || 0, totalFrames: detail?.drawnFrames ?? null, droppedFrames: detail?.droppedFrames ?? null };
     }
     const session = this.webSessions.get(ext.sessionId);
-    return { ...base, type: 'web', version: '0.3.0', activeId: ext.id, cacheIds: base.cacheIds || [], paused: ext.paused, hidden: false, transitioning: false, loopScheduled: false, mode: base.mode || 'livewall', fit: this.configStore.value.fit, currentTime: metrics.time || 0, duration: 0, videoWidth: metrics.width || 0, videoHeight: metrics.height || 0, readyState: detail?.readyState === 'complete' ? 4 : 2, measuredFps: metrics.fps || 0, totalFrames: metrics.frames ?? null, droppedFrames: 0, lastReason: ext.reason, lastError, backend: 'isolated-chromium-oopif', quality: 'native-web', web: detail || null, diagnostics: session ? { errors: [...session.errors, ...session.consoleErrors], requests: session.requests } : null };
+    return { ...base, type: 'web', version: '0.4.0', activeId: ext.id, cacheIds: base.cacheIds || [], paused: ext.paused, hidden: false, transitioning: false, loopScheduled: false, mode: base.mode || 'livewall', fit: this.configStore.value.fit, currentTime: metrics.time || 0, duration: 0, videoWidth: metrics.width || 0, videoHeight: metrics.height || 0, readyState: detail?.readyState === 'complete' ? 4 : 2, measuredFps: metrics.fps || 0, totalFrames: metrics.frames ?? null, droppedFrames: 0, lastReason: ext.reason, lastError, backend: 'isolated-chromium-oopif', quality: 'native-web', web: detail || null, diagnostics: session ? { errors: [...session.errors, ...session.consoleErrors], requests: session.requests } : null };
   }
 
   async readRuntime() {
     const value = await this.connection.evaluate(`window.__CODEX_LIVEWALL__ ? window.__CODEX_LIVEWALL__.status() : null`);
     if (!value) { await this.injectRuntime(); return this.lastRuntime; }
+    const sceneBuild = await this.connection.evaluate(`window.__CODEX_LIVEWALL_SCENE__?.build || null`);
+    if (sceneBuild !== SCENE_RUNTIME_BUILD) { this.log(`upgrading renderer Scene runtime ${sceneBuild || 'missing'} -> ${SCENE_RUNTIME_BUILD}`); await this.injectRuntime(); return this.lastRuntime; }
     this.videoRuntime = value;
     for (const [id, item] of this.delivered) if (item.type === 'video' && !value.cacheIds.includes(id)) this.delivered.delete(id);
     if (this.external) { const effective = await this.externalRuntime(); this.lastRuntime = effective; return effective; }

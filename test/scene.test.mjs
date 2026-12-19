@@ -44,3 +44,18 @@ test('Scene classifier records unsupported renderers and corrupt packages as non
   const rope = inspect(pkg(ropeFiles)); assert.equal(rope.support, 'experimental'); assert.match(rope.blockers.join(' '), /particle renderer rope/);
   const bad = inspect(Buffer.from('not a package')); assert.equal(bad.support, 'unsupported'); assert.equal(bad.playable, false); assert.match(bad.blockers[0], /unsupported size|signature/);
 });
+
+function verifiedEffectFiles() {
+  const files = baseFiles({ effects: [{ file: 'effects/opacity/effect.json', visible: true, passes: [{ constantshadervalues: { alpha: 1 }, textures: [null, 'mask'] }] }] });
+  files['effects/opacity/effect.json'] = { replacementkey: 'opacity', passes: [{ material: 'materials/effects/opacity.json' }] };
+  files['materials/effects/opacity.json'] = { passes: [{ shader: 'effects/opacity', textures: [] }] };
+  files['shaders/effects/opacity.vert'] = 'uniform mat4 g_ModelViewProjectionMatrix; attribute vec3 a_Position; attribute vec2 a_TexCoord; varying vec2 vUv; void main(){vUv=a_TexCoord;gl_Position=mul(vec4(a_Position,1.0),g_ModelViewProjectionMatrix);}';
+  files['shaders/effects/opacity.frag'] = 'uniform sampler2D g_Texture0; uniform sampler2D g_Texture1; varying vec2 vUv; void main(){vec4 c=texture(g_Texture0,vUv); c.a*=texture(g_Texture1,vUv).r; gl_FragColor=c;}';
+  return files;
+}
+
+test('Scene classifier admits only compiled effects with verified pass graphs', () => {
+  const native = inspect(pkg(verifiedEffectFiles())); assert.equal(native.support, 'native'); assert.equal(native.playable, true); assert.equal(native.features.effects, 1); assert.equal(native.features.verifiedEffectPasses, 1); assert.deepEqual(native.blockers, []);
+  const unknown = verifiedEffectFiles(); unknown['effects/opacity/effect.json'].replacementkey = 'xray'; const experimental = inspect(pkg(unknown)); assert.equal(experimental.support, 'experimental'); assert.match(experimental.blockers.join(' '), /xray shader family is not yet verified/);
+  const target = verifiedEffectFiles(); target['effects/opacity/effect.json'].fbos = [{ name: '_rt_Test' }]; target['effects/opacity/effect.json'].passes[0].target = '_rt_Test'; const fbo = inspect(pkg(target)); assert.equal(fbo.support, 'experimental'); assert.match(fbo.blockers.join(' '), /verified implementation/);
+});

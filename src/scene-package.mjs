@@ -1,6 +1,55 @@
 import fs from 'node:fs';
+import { sceneShaderCompiler } from './scene-shader.mjs';
 
 const utf8 = new TextDecoder('utf-8');
+const shaderCompiler = sceneShaderCompiler();
+
+// Family names whose shader semantics have been independently implemented and
+// exercised on device.  Matching a name is only the first gate; the exact
+// shader source and combo configuration must also pass the checks below.
+const VERIFIED_EFFECT_FAMILIES = new Set(['waterripple', 'foliagesway', 'clouds', 'opacity', 'waterwaves', 'pulse', 'shine', 'tint', 'shake', 'iris', 'swing', 'twirl', 'localcontrast', 'godrays', 'glitter', 'lightshafts']);
+
+function verifiedEffectCombos(family, combos) {
+  if (family === 'waterripple') return Number(combos.PERSPECTIVE) === 0 && Number(combos.SPECULAR) === 0;
+  if (family === 'foliagesway') return Number(combos.MODE) === 0;
+  if (family === 'clouds') return [0, 1].includes(Number(combos.PERSPECTIVE)) && Number(combos.SHADING) === 0 && Number(combos.WRITEALPHA) === 0 && Number(combos.BLENDMODE) === 0;
+  if (family === 'opacity') return true;
+  if (family === 'waterwaves') return Number(combos.PERSPECTIVE) === 0 && Number(combos.DUALWAVES) === 0;
+  if (family === 'pulse') return Number(combos.AUDIOPROCESSING) === 0 && Number(combos.BLENDMODE) === 9 && Number(combos.PULSEALPHA) === 0 && Number(combos.PULSECOLOR) === 1;
+  if (family === 'tint') return Number(combos.BLENDMODE) === 0;
+  if (family === 'shake') return Number(combos.AUDIOPROCESSING) === 0 && Number(combos.NOISE) === 0 && [0, 1].includes(Number(combos.DIRECTION)) && Number(combos.TIMEOFFSET) === 1 && Number(combos.MASK) === 0;
+  if (family === 'iris') return Number(combos.BACKGROUND) === 0;
+  if (family === 'swing') return Number(combos.DOUBLESIDED) === 0 && Number(combos.NOISE) === 0;
+  if (family === 'twirl') return Number(combos.ELLIPTICAL) === 1 && Number(combos.NOISE) === 0 && Number(combos.REPEAT) === 1 && Number(combos.INNER) === 0;
+  if (family === 'localcontrast') return Object.keys(combos).length === 0 || Object.hasOwn(combos, 'KERNEL') || (Object.hasOwn(combos, 'GREYSCALE') && Number(combos.GREYSCALE) === 0);
+  if (family === 'glitter') return Object.keys(combos).length === 0 || (Number(combos.BLENDMODE) === 32 && Number(combos.MASK) === 1);
+  if (family === 'godrays') {
+    if (Object.hasOwn(combos, 'EDGES') || Object.hasOwn(combos, 'CASTER')) return Number(combos.CASTER) === 0 && Number(combos.SAMPLES) === 0;
+    if (Object.hasOwn(combos, 'KERNEL')) return Number(combos.KERNEL) === 1;
+    if (Object.hasOwn(combos, 'BLENDMODE') && Object.hasOwn(combos, 'COPYBG')) return Number(combos.BLENDMODE) === 9 && Number(combos.COPYBG) === 0;
+    return Number(combos.NOISE) === 1;
+  }
+  if (family === 'shine') {
+    if (Object.hasOwn(combos, 'EDGES')) return Number(combos.EDGES) === 4 && Number(combos.SAMPLES) === 1;
+    if (Object.hasOwn(combos, 'KERNEL')) return Number(combos.KERNEL) === 0;
+    if (Object.hasOwn(combos, 'BLENDMODE') && Object.hasOwn(combos, 'COPYBG')) return Number(combos.BLENDMODE) === 9 && Number(combos.COPYBG) === 0;
+    return Number(combos.NOISE) === 1;
+  }
+  if (family === 'lightshafts') return Number(combos.BLENDMODE) === 31 && Number(combos.WRITEALPHA) === 0 && Number(combos.RAYMODE) === 0 && Number(combos.RENDERING) === 0 && Number(combos.RAYCORNER) === 0 && Number(combos.MASK) === 0;
+  return false;
+}
+
+function verifiedEffectStructure(family, definition) {
+  const passes = Array.isArray(definition.passes) ? definition.passes : []; const targets = passes.map((pass) => pass.target || null); const fbos = Array.isArray(definition.fbos) ? definition.fbos : [];
+  const single = ['waterripple', 'foliagesway', 'clouds', 'opacity', 'waterwaves', 'pulse', 'tint', 'shake', 'iris', 'swing', 'twirl', 'lightshafts'];
+  if (single.includes(family)) return passes.length === 1 && !fbos.length && passes.every((pass) => !pass.target && !pass.source && !(pass.bind || []).length);
+  const names = (wanted, count = wanted.length) => fbos.length === count && wanted.every((name) => fbos.some((item) => item.name === name));
+  if (family === 'localcontrast') return names(['_rt_QuarterCompoBuffer1', '_rt_QuarterCompoBuffer2']) && targets.join('|') === '_rt_QuarterCompoBuffer1|_rt_QuarterCompoBuffer2|_rt_QuarterCompoBuffer1|';
+  if (family === 'godrays') return names(['_rt_HalfCompoBuffer1', '_rt_HalfCompoBuffer2']) && targets.join('|') === '_rt_HalfCompoBuffer1|_rt_HalfCompoBuffer2|_rt_HalfCompoBuffer1|_rt_HalfCompoBuffer2|';
+  if (family === 'shine') return names(['_rt_HalfCompoBuffer1', '_rt_HalfCompoBuffer2']) && targets.join('|') === '_rt_HalfCompoBuffer1|_rt_HalfCompoBuffer2|_rt_HalfCompoBuffer1|_rt_HalfCompoBuffer2|';
+  if (family === 'glitter') return names(['_rt_GlitterTiles']) && fbos[0].format === 'r8' && Number(fbos[0].width) === 256 && Number(fbos[0].height) === 256 && targets.join('|') === '_rt_GlitterTiles|';
+  return false;
+}
 
 function decodeJson(bytes) {
   if (bytes[0] === 0xFF && bytes[1] === 0xFE) return JSON.parse(new TextDecoder('utf-16-le').decode(bytes.subarray(2)));
@@ -45,18 +94,58 @@ export function inspectScenePackage(file) {
   let pkg;
   try {
     pkg = readPackageIndex(file); const scene = jsonEntry(pkg, 'scene.json'); if (!scene) throw new Error('scene.json is missing');
-    const objects = Array.isArray(scene.objects) ? scene.objects : []; const renderers = new Set(); const materials = new Set(); const blockers = []; let imageObjects = 0; let particleObjects = 0; let textObjects = 0; let otherObjects = 0; let effectReferences = 0; let animatedModels = 0; let audioObjects = 0;
+    const objects = Array.isArray(scene.objects) ? scene.objects : []; const renderers = new Set(); const materials = new Set(); const blockers = []; let imageObjects = 0; let particleObjects = 0; let textObjects = 0; let otherObjects = 0; let effectReferences = 0; let verifiedEffectPasses = 0; let verifiedFramebuffers = 0; let animatedModels = 0; let audioObjects = 0;
     const unsupportedShaders = new Set();
+    const failEffect = (label, reason) => blockers.push(`effect reference ${label}: ${reason}`);
+    const checkEffects = (effects) => {
+      for (const effect of effects) {
+        const label = String(effect?.file || '<unknown>');
+        let definition;
+        try { definition = jsonEntry(pkg, label); } catch { failEffect(label, 'definition is unreadable'); continue; }
+        if (!definition) { failEffect(label, 'definition is missing'); continue; }
+        const family = String(definition.replacementkey || '');
+        if (!VERIFIED_EFFECT_FAMILIES.has(family)) { failEffect(label, `${family || 'unnamed'} shader family is not yet verified`); continue; }
+        if (!verifiedEffectStructure(family, definition)) { failEffect(label, `${family} effect pass graph does not match a verified implementation`); continue; }
+        const declared = Array.isArray(definition.passes) ? definition.passes : [];
+        if (!declared.length) { failEffect(label, 'has no passes'); continue; }
+        const fboDefinitions = Array.isArray(definition.fbos) ? definition.fbos : []; const fboNames = new Set(fboDefinitions.map((item) => String(item.name || '')));
+        if (fboDefinitions.some((item) => !item.name || !['rgba_backbuffer', 'rgba8888', 'rgba', 'r8', 'rg88'].includes(String(item.format || 'rgba8888'))) || fboNames.size !== fboDefinitions.length) { failEffect(label, 'has an unsupported render-target definition'); continue; }
+        if (declared.some((pass) => pass.source || (pass.target && !fboNames.has(String(pass.target))) || (pass.bind || []).some((binding) => String(binding.name) !== 'previous' && !fboNames.has(String(binding.name))))) { failEffect(label, 'has an unresolved render-target binding'); continue; }
+        verifiedFramebuffers += fboDefinitions.length;
+        let familyFailed = false;
+        for (let passIndex = 0; passIndex < declared.length && !familyFailed; passIndex += 1) {
+          const effectPass = declared[passIndex]; let material;
+          try { material = jsonEntry(pkg, effectPass.material); } catch { material = null; }
+          if (!material) { failEffect(label, 'material is missing or unreadable'); familyFailed = true; break; }
+          const materialPasses = Array.isArray(material.passes) ? material.passes : [];
+          if (!materialPasses.length) { failEffect(label, 'material has no pass'); familyFailed = true; break; }
+          const instance = Array.isArray(effect.passes) ? (effect.passes[passIndex] || effect.passes[0] || {}) : {};
+          for (const materialPass of materialPasses) {
+            if (materialPass.target || materialPass.source) { failEffect(label, 'material pass targets another surface'); familyFailed = true; break; }
+            const shaderName = String(materialPass.shader || ''); const vertexBytes = shaderName ? readPackageEntry(pkg, `shaders/${shaderName}.vert`) : null; const fragmentBytes = shaderName ? readPackageEntry(pkg, `shaders/${shaderName}.frag`) : null;
+            if (!vertexBytes || !fragmentBytes) { failEffect(label, `shader ${shaderName || '<missing>'} is incomplete`); familyFailed = true; break; }
+            const vertexSource = utf8.decode(vertexBytes); const fragmentSource = utf8.decode(fragmentBytes);
+            const resolveInclude = (name) => { const direct = readPackageEntry(pkg, name); if (direct) return utf8.decode(direct); const relative = `shaders/${name}`; const nested = readPackageEntry(pkg, relative); return nested ? utf8.decode(nested) : null; };
+            const combos = shaderCompiler.resolveCombos(vertexSource, fragmentSource, materialPass, instance); const compiled = shaderCompiler.compilePair(vertexSource, fragmentSource, { combos, resolveInclude });
+            if (!compiled.ok) { failEffect(label, `${shaderName}: ${compiled.error}`); familyFailed = true; break; }
+            if (!verifiedEffectCombos(family, compiled.combos)) { failEffect(label, `${family} uses an unverified shader configuration (${JSON.stringify(compiled.combos)})`); familyFailed = true; break; }
+            verifiedEffectPasses += 1;
+          }
+        }
+      }
+    };
     for (const object of objects) {
       if (object.visible === false) continue;
-      if (Array.isArray(object.effects) && object.effects.length) effectReferences += object.effects.length;
+      const effects = (Array.isArray(object.effects) ? object.effects : []).filter((effect) => effect && (effect.visible === undefined || (typeof effect.visible === 'object' ? effect.visible?.value !== false : effect.visible !== false)));
+      if (effects.length) effectReferences += effects.length;
       if (Array.isArray(object.animationlayers) && object.animationlayers.length) animatedModels += 1;
       if (object.sound || object.volume !== undefined || object.startsilent !== undefined) audioObjects += 1;
       if (object.image) {
         imageObjects += 1;
-        try { const model = jsonEntry(pkg, object.image); if (model?.material) materials.add(model.material); }
+        try { if (/^models[\\/]util[\\/]fullscreenlayer\.json$/i.test(object.image)) { if (effects.length) checkEffects(effects); } else { const model = jsonEntry(pkg, object.image); if (model?.material) materials.add(model.material); if (effects.length) { const material = model?.material ? jsonEntry(pkg, model.material) : null; const basePasses = (material?.passes || []).filter((pass) => !pass.target && !pass.source); if (basePasses.length !== 1) blockers.push(`effect chain ${effects.length} reference(s) requires exactly one base material pass; found ${basePasses.length}`); else checkEffects(effects); } } }
         catch { blockers.push('unreadable image model'); }
       } else if (object.particle) {
+        if (effects.length) for (const effect of effects) failEffect(String(effect.file || '<unknown>'), 'layer effects are only supported on image layers');
         particleObjects += 1;
         try {
           const system = jsonEntry(pkg, object.particle); for (const renderer of system?.renderer || []) if (renderer?.name) renderers.add(renderer.name);
@@ -72,7 +161,6 @@ export function inspectScenePackage(file) {
       try { const material = jsonEntry(pkg, name); for (const pass of material?.passes || []) { const shader = String(pass.shader || 'genericimage2'); if (!/^genericimage[234]$/.test(shader) && !/^genericparticle$/.test(shader)) unsupportedShaders.add(shader); } }
       catch { blockers.push('unreadable material'); }
     }
-    if (effectReferences) blockers.push(`${effectReferences} effect reference(s)`);
     if (textObjects) blockers.push(`${textObjects} text layer(s)`);
     if (otherObjects) blockers.push(`${otherObjects} layer(s) outside image/particle`);
     if (animatedModels) blockers.push(`${animatedModels} animated model layer(s)`);
@@ -82,7 +170,7 @@ export function inspectScenePackage(file) {
     if (!objects.length) blockers.push('no scene objects');
     const uniqueBlockers = [...new Set(blockers)];
     const support = uniqueBlockers.length ? ((imageObjects || particleObjects) ? 'experimental' : 'unsupported') : 'native';
-    return { support, playable: support === 'native', quality: support === 'native' ? 'native-realtime' : support === 'experimental' ? 'base-layers-only' : 'none', blockers: uniqueBlockers, features: { packageVersion: pkg.version, entries: pkg.index.size, objects: objects.length, images: imageObjects, particles: particleObjects, texts: textObjects, other: otherObjects, effects: effectReferences, renderers: [...renderers], materials: materials.size, unsupportedShaders: [...unsupportedShaders] } };
+    return { support, playable: support === 'native', quality: support === 'native' ? 'native-realtime' : support === 'experimental' ? 'base-layers-only' : 'none', blockers: uniqueBlockers, features: { packageVersion: pkg.version, entries: pkg.index.size, objects: objects.length, images: imageObjects, particles: particleObjects, texts: textObjects, other: otherObjects, effects: effectReferences, verifiedEffectPasses, verifiedFramebuffers, renderers: [...renderers], materials: materials.size, unsupportedShaders: [...unsupportedShaders] } };
   } catch (error) { return { support: 'unsupported', playable: false, quality: 'none', blockers: [String(error?.message || error)], features: {} }; }
   finally { if (pkg) closePackage(pkg); }
 }

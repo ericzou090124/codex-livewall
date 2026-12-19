@@ -1,4 +1,4 @@
-# Codex LiveWall v0.3.0 架构
+# Codex LiveWall v0.4.0 架构
 
 ## 运行拓扑
 
@@ -14,7 +14,22 @@ MP4/WebM/MOV 原始字节按 256 KiB 经 CDP 送到渲染器 Blob 缓存；两�
 
 controller 直接发送 scene.pkg 到 window.__CODEX_LIVEWALL_SCENE__，浏览器模块解析容器、纹理和场景图，创建覆盖整个舞台的 WebGL2 canvas。视频、Scene、Web 之间的切换使用 opacity 过渡；Scene 失去焦点或隐藏时保留待执行的 rAF，在恢复后继续粒子时钟。
 
-src/scene-package.mjs 在 Node 侧只读检查包与对象能力，结果进入库 API、管理面板与 docs/COMPATIBILITY.md。native 才会 playable；experimental 不参与选择、手动播放或预热。
+### 原创效果编译器
+
+`src/scene-shader.mjs` 是独立、无 npm 依赖的翻译工厂，由 controller 连同 Scene 运行时注入。它解析组合元数据，执行有限的 C 预处理（`#include` 白名单、`#if/#elif/#ifdef`、宏、未声明组合按 0），把原生 shader 方言转换为 GLSL ES 3.00 两阶段，提供 `varying/attribute/gl_FragColor`、投影/旋转/混合/模糊辅助、行向量 `mul`、浮点提升与整数数组/循环保留。表达式由递归下降解析器求值，不在 Codex CSP 下调用 `eval` 或动态 `Function`。
+
+`src/scene-package.mjs` 在 Node 侧只读检查包与对象能力，并用同一编译器预处理实际 shader；native 还要求效果族、组合、pass 图和资源绑定匹配已实机验证的实现。未知配置继续 experimental，不参与选择、手动播放或预热。
+
+### 本地效果链、FBO 与后处理
+
+- 普通图像层的原始材质先绘入全尺寸 RGBA8 离屏目标，随后按作者顺序执行本地效果，使用两张引擎定向纹理乒乓，最终以透明混合回到主画布。斜杠方向、mask/default 纹理、`g_Time`、分辨率、常量与矩阵随 pass 提供；缺失的 stock 噪声/云密度由自有周期分形生成，不复制引擎资产。
+- FBO pass 可为半分辨率 `rgba_backbuffer`、3840→四分之一的 `rgba8888`、256×256 `r8` 等命名目标；`bind[].index` 将命名的 render target 或 `previous` 接到指定 sampler。目标跨 pass 乒乓并可跨帧保留，销毁时统一释放 framebuffer、纹理与 program。
+- `models/util/fullscreenlayer.json` 是内置占位，不含嵌入模型。运行时把当时已经绘好的画面翻转 blit 到引擎定向快照，执行效果后覆盖回舞台，使 `shine`、`localcontrast` 等后处理能读取未旋转方向的真实前序合成结果。
+- v0.4.0 实机验证 16 个效果族；`godrays`、`shine`、`glitter`、`localcontrast` 使用 FBO。`cursorripple`、文本、SceneScript、动画模型、绳带粒子和音频反应仍不在 native 池。
+
+### 热更新与可观测性
+
+运行时记录 build 标识、效果层/pass 数、prepare 错误和每帧 issues；controller 在本机页面中检测 build，不一致时重新注入。真实 WebGL 编译、输出尺寸、rAF 回调吞吐及读回像素用于逐场景验收；分类器仍只放行已测试的窄配置。
 
 ## Web 后端
 
@@ -24,7 +39,7 @@ CDP Fetch 在隔离目标里截获 livewall.local 请求，由 controller 按项
 
 ## 统一状态与预加载
 
-- library.counts：native / experimental / unsupported。
+- library.counts：native / experimental / unsupported；v0.4.0 开发机为 24 / 41 / 0（Scene native 8）。
 - runtime.backend：video-native、livewall-scene-gl、isolated-chromium-oopif。
 - runtime.quality：native-video、native-realtime、native-web；实验性项目不会启动。
 - warmAllVideos 保持全 Video 列表预算预热；原生 Scene 包也按预算预先解码到浏览器内存；Web 仅预先创建轮换下一条，避免同时运行多个复杂网页。控制台以“已就绪”统计实际预加载结果。
