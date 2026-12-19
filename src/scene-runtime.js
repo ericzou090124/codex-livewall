@@ -9,6 +9,9 @@ export function installSceneRuntime(createShaderCompiler) {
   const KEY = '__CODEX_LIVEWALL_SCENE__';
   const GL = WebGL2RenderingContext;
   const shaderCompiler = typeof createShaderCompiler === 'function' ? createShaderCompiler() : null;
+  // Wallpaper Engine samples Scene pointer feedback at 60 Hz. Keeping that
+  // cadence avoids frame-rate dependent pointer deltas and shader decay.
+  const POINTER_SAMPLE_SECONDS = 1 / 60;
 
   function text(bytes) {
     return new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
@@ -224,6 +227,11 @@ export function installSceneRuntime(createShaderCompiler) {
       window.removeEventListener('pointercancel', listeners.release, listeners.options);
       window.removeEventListener('blur', listeners.release);
       this.pointerListeners = null;
+    }
+
+    resetPointerSampling() {
+      this.pointer.lastX = this.pointer.x; this.pointer.lastY = this.pointer.y; this.pointer.pressed = false;
+      for (const layer of this.layers) delete layer.pointerSampledAt;
     }
 
     async prepareLayers() {
@@ -650,7 +658,7 @@ export function installSceneRuntime(createShaderCompiler) {
       else if (type === 'vec2') gl.uniform2f(location, n[0] || 0, n[1] || 0); else if (type === 'vec3') gl.uniform3f(location, n[0] || 0, n[1] || 0, n[2] || 0); else if (type === 'vec4') gl.uniform4f(location, n[0] || 0, n[1] || 0, n[2] || 0, n[3] || 0);
     }
 
-    setEffectUniforms(effect, previous, width, height, time, layer) {
+    setEffectUniforms(effect, previous, width, height, time, layer, frameDelta = this.frameDelta) {
       const gl = this.gl;
       const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
       const pointer = this.pointer || { x: 0.5, y: 0.5, lastX: 0.5, lastY: 0.5, held: false, pressed: false };
@@ -662,7 +670,7 @@ export function installSceneRuntime(createShaderCompiler) {
         const texelMatch = /^g_Texture(\d+)Texel$/.exec(name);
         if (texelMatch) { const slot = Number(texelMatch[1]); const source = effect.samplers.has(slot) ? this.boundTexture(effect, slot, previous, layer) : { width: 1, height: 1 }; const w = source?.width || width; const h = source?.height || height; gl.uniform4f(location, 1 / Math.max(1, w), 1 / Math.max(1, h), w, h); continue; }
         if (name === 'g_Time') { gl.uniform1f(location, time); continue; }
-        if (name === 'g_Frametime') { gl.uniform1f(location, Math.max(0, Math.min(0.1, this.frameDelta || 0))); continue; }
+        if (name === 'g_Frametime') { gl.uniform1f(location, Math.max(0, Math.min(0.1, frameDelta || 0))); continue; }
         if (name === 'g_PointerPosition') { gl.uniform2f(location, pointer.x, pointer.y); continue; }
         if (name === 'g_PointerPositionLast') { gl.uniform2f(location, pointer.lastX, pointer.lastY); continue; }
         if (name === 'g_PointerState') { gl.uniform4f(location, pointer.held ? 1 : 0, pointer.held ? 1 : 0, pointer.pressed ? 1 : 0, 0); continue; }
@@ -688,11 +696,26 @@ export function installSceneRuntime(createShaderCompiler) {
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, base.texture.texture); gl.uniform1i(base.program.uTexture, 0); gl.uniform4f(base.program.uColor, tint[0] ?? 1, tint[1] ?? 1, tint[2] ?? 1, 1); gl.uniform1f(base.program.uAlpha, alpha); gl.drawArrays(gl.TRIANGLES, 0, 6);
       const effectVertices = new Float32Array([-1, -1, 0, 0, 0, 1, -1, 0, 1, 0, -1, 1, 0, 0, 1, -1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, -1, 0, 1, 0]);
       if (!this.effectBuffer) this.effectBuffer = gl.createBuffer(); let previous = first;
+      const persistentPointer = layer.effects.some((effect) => effect.label === 'cursorripple' && effect.output);
+      let pointerTick = true; let pointerDelta = this.frameDelta;
+      if (persistentPointer) {
+        if (layer.pointerSampledAt === undefined) { layer.pointerSampledAt = time; pointerDelta = 0; }
+        else {
+          const elapsed = Math.max(0, time - layer.pointerSampledAt);
+          const steps = Math.floor((elapsed + 0.0001) / POINTER_SAMPLE_SECONDS);
+          if (steps > 0) { layer.pointerSampledAt += steps * POINTER_SAMPLE_SECONDS; pointerDelta = Math.min(0.1, steps * POINTER_SAMPLE_SECONDS); }
+          else pointerTick = false;
+        }
+      }
+      if (persistentPointer) { layer.pointerRenderFrames = (layer.pointerRenderFrames || 0) + 1; if (pointerTick) layer.pointerTicks = (layer.pointerTicks || 0) + 1; }
       for (const effect of layer.effects) {
+        const simulationPass = effect.label === 'cursorripple' && Boolean(effect.output);
+        if (simulationPass && !pointerTick) continue;
         for (const target of effect.fboDefinitions) this.ensureNamedTarget(layer, effect, target.name, width, height);
         const destination = effect.output ? layer.namedTargets.get(`${effect.namespace}:${effect.output}`) : (previous === first ? second : first); gl.bindFramebuffer(gl.FRAMEBUFFER, destination.framebuffer); gl.viewport(0, 0, destination.width, destination.height); gl.disable(gl.BLEND); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.useProgram(effect.program.program); gl.bindBuffer(gl.ARRAY_BUFFER, this.effectBuffer); gl.bufferData(gl.ARRAY_BUFFER, effectVertices, gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
-        this.setEffectUniforms(effect, previous, width, height, time, layer); gl.drawArrays(gl.TRIANGLES, 0, 6); if (!effect.output) previous = destination;
+        this.setEffectUniforms(effect, previous, width, height, time, layer, simulationPass ? pointerDelta : this.frameDelta); gl.drawArrays(gl.TRIANGLES, 0, 6); if (!effect.output) previous = destination;
       }
+      if (persistentPointer && pointerTick) this.pointerConsumed = true;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, width, height); if (!this.presentProgram) this.presentProgram = this.buildBaseProgram('present'); const present = this.presentProgram; gl.useProgram(present.program); if (!this.screenBuffer) { this.screenBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.screenBuffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, -1, 1, 0, 0, 1, -1, 1, 1, 1, 1, 1, 0]), gl.STATIC_DRAW); } gl.bindBuffer(gl.ARRAY_BUFFER, this.screenBuffer); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, previous.texture); gl.uniform1i(present.uTexture, 0); gl.uniform4f(present.uColor, 1, 1, 1, 1); gl.uniform1f(present.uAlpha, 1); gl.enable(gl.BLEND); if (base.pass.blending === 'additive') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE); else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
@@ -725,6 +748,8 @@ export function installSceneRuntime(createShaderCompiler) {
     draw(time) {
       const gl = this.gl; if (!gl) return;
       this.frameDelta = this.lastDrawnAt === null ? 0 : Math.max(0, Math.min(0.1, time - this.lastDrawnAt)); this.lastDrawnAt = time;
+      this.pointerConsumed = false;
+      const persistentPointer = this.layers.some((layer) => !layer.postprocess && layer.effects?.some((effect) => effect.label === 'cursorripple' && effect.output));
       this.resize(); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       for (const video of this.videos) { if (video.video.readyState >= 2) { gl.bindTexture(gl.TEXTURE_2D, video.texture); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video.video); } }
       const bg = this.clearColor(); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.clear(gl.COLOR_BUFFER_BIT);
@@ -749,7 +774,7 @@ export function installSceneRuntime(createShaderCompiler) {
       }
       for (const item of this.unsupportedRenderers || []) issues.push(`${item.object}: unsupported particle renderer ${item.systems.join('/')}`);
       this.totalFrames = completed; this.lastLayers = completed; this.issues = issues;
-      this.pointer.lastX = this.pointer.x; this.pointer.lastY = this.pointer.y; this.pointer.pressed = false;
+      if (!persistentPointer || this.pointerConsumed) { this.pointer.lastX = this.pointer.x; this.pointer.lastY = this.pointer.y; this.pointer.pressed = false; }
     }
 
     frame(now) {
@@ -757,9 +782,9 @@ export function installSceneRuntime(createShaderCompiler) {
       if (document.hidden) {
         // Chromium stops rAF timers for occluded renderers. Keep a pending
         // callback so the same player resumes automatically when visible.
-        this.lastFrame = now; this.lastDrawnAt = null; this.raf = requestAnimationFrame((time) => this.frame(time)); return;
+        this.lastFrame = now; this.lastDrawnAt = null; this.resetPointerSampling(); this.raf = requestAnimationFrame((time) => this.frame(time)); return;
       }
-      let delta = now - this.lastFrame; if (delta > 250) { this.started += delta; const resumedAt = (now - this.started) / 1000; for (const layer of this.particleLayers) layer.lastTime = resumedAt; this.lastDrawnAt = null; this.pointer.lastX = this.pointer.x; this.pointer.lastY = this.pointer.y; delta = 0; }
+      let delta = now - this.lastFrame; if (delta > 250) { this.started += delta; const resumedAt = (now - this.started) / 1000; for (const layer of this.particleLayers) layer.lastTime = resumedAt; this.lastDrawnAt = null; this.resetPointerSampling(); delta = 0; }
       this.lastFrame = now; if (delta > 1.5 * this.expectedFrameMs() && delta > 0) this.droppedFrames += 1;
       const time = (now - this.started) / 1000; this.draw(time); this.drawnFrames = (this.drawnFrames || 0) + 1;
       if (now - this.tickAt >= 1000) { this.measuredFps = Math.round((this.drawnFrames || 0) * 10000 / (now - this.tickAt)) / 10; this.tickAt = now; this.drawnFrames = 0; }
@@ -767,14 +792,14 @@ export function installSceneRuntime(createShaderCompiler) {
     }
 
     expectedFrameMs() { return 1000 / Math.max(1, Number(this.options.refreshRate) || 60); }
-    pause() { this.paused = true; this.pauseStarted = performance.now(); this.lastDrawnAt = null; this.pointer.pressed = false; this.pointer.lastX = this.pointer.x; this.pointer.lastY = this.pointer.y; cancelAnimationFrame(this.raf); return this.status(); }
-    resume() { if (!this.alive || !this.paused) return this.status(); const now = performance.now(); this.started += now - (this.pauseStarted || now); for (const layer of this.particleLayers) layer.lastTime = 0; this.paused = false; this.lastFrame = now; this.lastDrawnAt = null; this.pointer.lastX = this.pointer.x; this.pointer.lastY = this.pointer.y; this.tickAt = now; this.drawnFrames = 0; this.raf = requestAnimationFrame((time) => this.frame(time)); return this.status(); }
-    status() { return { version: '0.6.0', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', issues: this.issues || [], lastError: this.lastError }; }
+    pause() { this.paused = true; this.pauseStarted = performance.now(); this.lastDrawnAt = null; this.resetPointerSampling(); cancelAnimationFrame(this.raf); return this.status(); }
+    resume() { if (!this.alive || !this.paused) return this.status(); const now = performance.now(); this.started += now - (this.pauseStarted || now); for (const layer of this.particleLayers) layer.lastTime = 0; this.paused = false; this.lastFrame = now; this.lastDrawnAt = null; this.resetPointerSampling(); this.tickAt = now; this.drawnFrames = 0; this.raf = requestAnimationFrame((time) => this.frame(time)); return this.status(); }
+    status() { return { version: '0.6.1', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', fit: this.options.fit || 'contain', paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', issues: this.issues || [], lastError: this.lastError }; }
     destroy() { this.alive = false; this.detachPointer(); cancelAnimationFrame(this.raf); for (const item of this.videos) { try { item.video.pause(); } catch {} URL.revokeObjectURL(item.url); } for (const p of this.programs.values()) Promise.resolve(p).then((x) => x?.program && this.gl?.deleteProgram(x.program)).catch(() => {}); for (const program of this.effectPrograms) { try { this.gl?.deleteProgram(program.program); } catch {} } for (const target of [...this.renderTargets]) this.deleteRenderTarget(target); for (const t of this.textures.values()) Promise.resolve(t).then((x) => x?.texture && this.gl?.deleteTexture(x.texture)).catch(() => {}); try { if (this.presentProgram) this.gl?.deleteProgram(this.presentProgram.program); if (this.effectBuffer) this.gl?.deleteBuffer(this.effectBuffer); if (this.screenBuffer) this.gl?.deleteBuffer(this.screenBuffer); } catch {} this.videos.clear(); this.textures.clear(); this.programs.clear(); this.effectPrograms.clear(); this.layers = []; this.particleLayers = []; }
   }
 
   const previous = window[KEY]; if (previous?.runtime) { try { previous.destroy?.(); } catch {} }
   const runtime = new SceneRuntime();
-  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.6.0-cursor.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
-  return { version: '0.6.0', installed: true, build: '0.6.0-cursor.1' };
+  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.6.1-pointer.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
+  return { version: '0.6.1', installed: true, build: '0.6.1-pointer.1' };
 }

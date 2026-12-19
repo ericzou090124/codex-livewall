@@ -53,6 +53,7 @@ function renderControls() {
   $('#scrimOutput').textContent = `${Math.round(config.glassScrim * 100)}%`;
   $('#customToggle').checked = config.playlist.length > 0;
   $$('.choice[data-order]').forEach((button) => button.classList.toggle('on', button.dataset.order === config.order));
+  $$('.choice[data-fit]').forEach((button) => button.classList.toggle('on', button.dataset.fit === config.fit));
   $('#playCustomBtn').hidden = config.playlist.length === 0;
   $('#toggleText').textContent = config.enabled ? '暂停壁纸' : '继续播放';
   $('#toggleIcon').textContent = config.enabled ? 'Ⅱ' : '▶';
@@ -141,6 +142,7 @@ $('#intervalInput').addEventListener('change', (event) => patch({ rotationSecond
 $('#fadeInput').addEventListener('input', (event) => { $('#fadeOutput').textContent = `${event.target.value} ms`; }); $('#fadeInput').addEventListener('change', (event) => patch({ crossfadeMs: Number(event.target.value) }));
 $('#scrimInput').addEventListener('input', (event) => { $('#scrimOutput').textContent = `${event.target.value}%`; }); $('#scrimInput').addEventListener('change', (event) => patch({ glassScrim: Number(event.target.value) / 100 }));
 $$('.choice[data-order]').forEach((button) => button.addEventListener('click', () => patch({ order: button.dataset.order })));
+$$('.choice[data-fit]').forEach((button) => button.addEventListener('click', () => patch({ fit: button.dataset.fit })));
 $('#customToggle').addEventListener('change', (event) => { if (event.target.checked) { const initial = status.state.currentId ? [status.state.currentId] : status.library.items.filter((item) => item.playable).slice(0, 1).map((item) => item.id); patch({ playlist: initial }); } else patch({ playlist: [] }); });
 $('#libraryGrid').addEventListener('click', (event) => {
   const pick = event.target.closest('[data-pick]'); if (pick) { const id = pick.dataset.pick; const list = new Set(status.config.playlist); if (list.has(id)) list.delete(id); else list.add(id); patch({ playlist: [...list] }); return; }

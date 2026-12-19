@@ -10,7 +10,7 @@ import { scanWallpaperLibrary } from './library.mjs';
 import { VERSION } from './paths.mjs';
 
 const CHUNK_BYTES = 256 * 1024;
-const SCENE_RUNTIME_BUILD = '0.6.0-cursor.1';
+const SCENE_RUNTIME_BUILD = '0.6.1-pointer.1';
 const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' };
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
@@ -305,6 +305,7 @@ export class LiveWallService {
 
   async activateExternal(item, { durationMs = 0, reason = 'manual' } = {}) {
     const id = item.id; const api = `window.__CODEX_LIVEWALL__`; const previous = this.external; let sessionId = null;
+    const activeFit = this.configStore.value.fit;
     const preparedWeb = item.type === 'web' ? [...this.webSessions.values()].find((entry) => entry.id === id) : null;
     if (!preparedWeb) await this.connection.evaluate(`${api}.createExternal(${JSON.stringify(id)},${JSON.stringify(item.type)})`);
     try {
@@ -323,7 +324,7 @@ export class LiveWallService {
         await this.connection.evaluate(`${api}.removeExternal(${JSON.stringify(previous.id)})`);
       }
       if (item.type === 'scene') { await this.connection.evaluate(`window.__CODEX_LIVEWALL_SCENE__.runtime.player(${JSON.stringify(id)})?.resume?.()`); }
-      this.external = { id, type: item.type, reason, sessionId, paused: false };
+      this.external = { id, type: item.type, reason, sessionId, paused: false, fit: item.type === 'scene' ? activeFit : null };
       return await this.externalRuntime();
     } catch (error) {
       if (!preparedWeb) { try { await this.connection.evaluate(`${api}.removeExternal(${JSON.stringify(id)})`); } catch {} }
@@ -348,6 +349,10 @@ export class LiveWallService {
       if (!this.connection || this.connection.closed) { if (!(await this.connect())) return; }
       let runtime; try { runtime = await this.readRuntime(); } catch (error) { this.dropConnection(String(error?.message || error)); return; }
       await this.connection.evaluate(`window.__CODEX_LIVEWALL__.configure(${JSON.stringify(this.runtimeConfig(config))})`);
+      if (config.enabled && this.external?.type === 'scene' && this.external.fit !== config.fit) {
+        const item = this.getItem(this.external.id);
+        if (item) { const previousFit = this.external.fit; runtime = await this.activateExternal(item, { durationMs: 0, reason: 'fit' }); this.lastRuntime = runtime; this.log(`fit remounted Scene ${item.id} ${previousFit || 'unknown'} -> ${config.fit}`); }
+      }
       if (!config.enabled) {
         if (!this.external && !runtime.paused && this.videoRuntime?.activeId) await this.connection.evaluate('window.__CODEX_LIVEWALL__.pause()');
         if (this.external && !this.external.paused) await this.pauseExternal();

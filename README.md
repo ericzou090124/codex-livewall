@@ -2,7 +2,15 @@
 
 原生高帧率动态壁纸引擎，为 Windows 版 Codex Desktop 提供 **Video、Scene、Web** 三类 Wallpaper Engine 壁纸。它直接播放原始视频、用自有 WebGL2 运行时绘制基础 Scene、在隔离 Chromium 中实时运行原始 Web 项目；不修改官方 Codex 安装包，不依赖其他换肤软件。
 
-当前版本 **0.6.0**。本版在 v0.5.0 的启动器、会话守卫与 v0.4.0 原创效果栈上加入可交互的 `cursorripple` 原生 Scene 后端：真实指针位置、上一帧位置与点击脉冲驱动持久反馈水波，完成 3656628849“守岸人”的真机验证；Video、Native Glass、统一调度与全部旧版能力保持兼容。
+当前版本 **0.6.1**。本版修复竖屏 Scene 在横屏上被 `cover` 截掉头顶的问题，并修复 `cursorripple` 在 240 Hz 渲染下持续移动鼠标却几乎没有反馈的问题；Video、Native Glass、统一调度与 v0.6.0 能力保持兼容。
+
+## v0.6.1 适应屏幕与指针灵敏度修复
+
+- Scene 默认改为 `fit: contain`“适应屏幕”：按原比例完整居中缩放，不裁掉头部、衣摆或粒子；1977×1262 画布上的 `nezuko for vertical`（源2160×3840）现保留从头顶到衣摆的完整人物，旧 `cover` 对照只剩胸腹并裁掉头部。未被竖屏覆盖的区域使用作者场景的 clear color。
+- 配置升级为 schema 2；旧 v1 中由程序自动写入、且当时没有 UI 可改的隐式 `cover` 会一次性迁移为 `contain`，保留自定义轮换、列表、淡化与压暗。管理面板新增“壁纸适应：适应屏幕 / 铺满裁剪”，切换时当前 Scene 自动重新挂载；也可显式选择 `cover` 复现铺满裁剪。
+- `cursorripple` 按 Wallpaper Engine 的 60 Hz 指针/反馈节奏运行：鼠标仍以页面事件实时接收，但 `g_PointerPositionLast`、`pressed` 与持久力场只每隔 16.67 ms 采样一次，apply/simulate 使用固定 60 Hz 步长，期间画面继续按 235–240 FPS 呈现并复用已更新的力场做折射。这避免高刷新率把每帧位移和 shader 衰减切成过小步长。
+- 同一条约 1.27 秒连续轨迹下，v0.6.0 力场在第 0.49 秒达峰值 8,548,121 后于移动中迅速衰减，1.27 秒时只剩 697；v0.6.1 持续增强至 18,714,516，停止 0.35 秒后为 19,174,310，停止 1.25 秒后仍为 12,693,486。实测指针步进 60.2 Hz（16.6 ms），画面仍为 239 FPS。
+- 25 项系统/发布包自动化测试通过，新增配置迁移测试；公开包、短 SHA 与回归详情见本版 Release。
 
 ## v0.6.0 原生指针水波
 
@@ -31,7 +39,7 @@
 
 ## 下载与安装
 
-1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.6.0-win-x64.zip** 与同名 .sha256 文件。旧的 v0.5.0/v0.4.0/v0.3.0/v0.2.0 资产保留；Release 是普通用户的下载入口。
+1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.6.1-win-x64.zip** 与同名 .sha256 文件。旧的 v0.6.0/v0.5.0/v0.4.0/v0.3.0/v0.2.0 资产保留；Release 是普通用户的下载入口。
 2. 校验 ZIP 的 SHA-256。
 3. 解压后双击 **Start.cmd**。ZIP 内置官方 Node.js 22.23.1，无需 npm 或管理员权限。
 4. 如希望普通桌面/开始菜单 Codex 图标也启动带背景的受管会话，可显式双击 **Install.cmd**。它会备份当前用户原快捷方式、提取官方 Codex 图标并重写桌面 `ChatGPT.lnk`、桌面与 Startup 的 `Codex LiveWall.lnk`、用户开始菜单 `Codex.lnk`；这一步不会在下载或解压时自动发生。
@@ -67,7 +75,7 @@
 - v0.4.0 新增 `src/scene-shader.mjs`：无 `eval` 的递归下降组合表达式求值、`#if/#elif/#ifdef`、include 白名单、GLSL ES 3.00 两阶段转换、行向量 `mul`、显式浮点提升及整数数组/循环保留。Node 分类器与服务端注入浏览器使用同一翻译工厂。
 - 单通道效果链由全尺寸 RGBA8 双目标乒乓驱动，支持参数化时间/分辨率/纹理 uniform、mask、缺省程序噪声与云密度；已验证 waterripple、foliagesway、clouds、opacity、waterwaves、pulse、tint、shake、iris、swing、twirl。
 - 多通道 FBO 支持 `rgba_backbuffer`、`rgba8888`、R8 目标和 `bind[].index` 的 `previous`/命名目标重绑；`godrays`、`shine`、`glitter`、`localcontrast` 与 `lightshafts` 已进入实机验证的 Scene。`fullscreenlayer` 用翻转 blit 快照前序画面，方向与源纹理一致。
-- v0.6.0 增加跨帧持久反馈目标与指针/帧时长/效果投影 uniform。3656628849 的两张 512×327 RGBA8 目标持续保存水波状态；鼠标移动和点击都经真实页面事件进入 shader，视觉与 FBO 读回证据见任务记录；兼容矩阵中的其它 40 个 Scene 仍因明确缺口不进入 native 池。
+- v0.6.0 增加跨帧持久反馈目标与指针/帧时长/效果投影 uniform。3656628849 的两张 512×327 RGBA8 目标持续保存水波状态；鼠标移动和点击都经真实页面事件进入 shader，视觉与 FBO 读回证据见任务记录；兼容矩阵中的其它 40 个 Scene 仍因明确缺口不进入 native 池。v0.6.1 将指针差分、点击与持久反馈固定到 Wallpaper Engine 同等的 60 Hz 步进，防止高渲染帧率造成反馈失敏。
 - 新原生项目最终实机约 234–240 回调 FPS、`issues=[]`：3815666789（祀满潜，waterripple→foliagesway，2 pass）；3123908089（Pink Alley Vertical，2 层 clouds×2/foliagesway/opacity 4 pass 加原有粒子）；3473549081（Frieren bright sky，9 个效果层 34 pass，含 shine/localcontrast FBO 与后处理）；3575419723（Blue Glow Beach，单层 18 pass，含 godrays/glitter/localcontrast FBO）。时间样本读回分别观察到约 90.4%、96.5%、99.5%、83.9% 整帧像素变化；回调吞吐、像素差与截图证据保存在任务证据中，不声称逐像素等同闭源引擎。
 
 **仍未实现，因此不进入 native 池：** SceneScript；文字排版与字体栅格化；骨骼/动画模型（animationlayers）；网格/灯光等非图像非粒子对象；rope/ropetrail/spritetrail 粒子；音频反应；`cursorripple` 的碰撞遮罩/着色变体；以及未列入实机验证的其它效果族/组合。40 个本机 Scene 因这些缺口被静态分类为 experimental；没有用静帧或预渲染视频替代。
@@ -98,7 +106,7 @@
 
 使用系统 Node 22+ 做单元测试；交付包内置 Node 22.23.1。构建脚本为 scripts/build-release.ps1，默认读取 dist/.node-cache 中的官方 Node ZIP 并校验其 SHA-256。安装或升级后运行 `scripts\install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 更新当前用户的图标和守卫；原桌面 ChatGPT 快捷方式保存在 `%LOCALAPPDATA%\CodexLiveWall\backups`。
 
-测试覆盖配置校验与持久化、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数语法与无动态求值、已验证 pass 图白名单与 cursorripple 反馈图绑定、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.6.0 共 24 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
+测试覆盖配置校验与持久化及 v1→v2 适应模式迁移、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数语法与无动态求值、已验证 pass 图白名单与 cursorripple 反馈图绑定、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.6.1 共 25 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
 
 ## 研究与独立实现
 

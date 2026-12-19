@@ -13,7 +13,7 @@ const row = (cells) => `| ${cells.map((cell) => String(cell).replace(/\|/g, '\\|
 const header = (labels) => [row(labels), row(labels.map(() => '---'))];
 
 const lines = [
-  '# Codex LiveWall v0.6.0 兼容性矩阵',
+  '# Codex LiveWall v0.6.1 兼容性矩阵',
   '',
   '> 由 `node scripts/report-compatibility.mjs` 从本机只读扫描生成；不会上传或修改工坊文件。原生项目才进入选择、轮换与预热。实验性项目保留在库中用于透明诊断，不执行近似回退。',
   '',

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const DEFAULT_CONFIG = Object.freeze({
-  schemaVersion: 1,
+  schemaVersion: 2,
   enabled: true,
   cdpPort: 9337,
   controlPort: 47878,
@@ -11,7 +11,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   playlist: [],
   crossfadeMs: 1200,
   loopCrossfadeSeconds: 1.2,
-  fit: 'cover',
+  fit: 'contain',
   overlayOpacity: 0.24,
   glassScrim: 0.24,
   maxVideoMB: 512,
@@ -31,10 +31,14 @@ const NUMERIC_RANGES = {
 
 export function normalizeConfig(input = {}, base = DEFAULT_CONFIG) {
   const value = { ...base };
+  const sourceVersion = Object.hasOwn(input, 'schemaVersion') ? Number(input.schemaVersion) || 0 : Number(base.schemaVersion) || DEFAULT_CONFIG.schemaVersion;
   for (const key of Object.keys(DEFAULT_CONFIG)) {
     if (Object.hasOwn(input, key)) value[key] = input[key];
   }
-  value.schemaVersion = 1;
+  // v1 had no fit control and persisted the old cover default for everyone.
+  // Migrate that implicit crop to the complete Wallpaper Engine fit view.
+  if (sourceVersion < 2 && value.fit === 'cover') value.fit = 'contain';
+  value.schemaVersion = 2;
   value.enabled = value.enabled !== false;
   value.warmAllVideos = value.warmAllVideos !== false;
   for (const [key, [min, max]] of Object.entries(NUMERIC_RANGES)) {
@@ -67,6 +71,7 @@ export class ConfigStore {
       if (stat.mtimeMs === this.mtimeMs) return this.value;
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8').replace(/^\uFEFF/, ''));
       this.value = normalizeConfig(raw);
+      if (Number(raw.schemaVersion || 0) < 2) changed = true;
       this.mtimeMs = stat.mtimeMs;
     } catch (error) {
       if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.1 — 2026-12-19
+
+### Fixed
+
+- Scene wallpapers now default to Wallpaper Engine-style complete-screen fit (`fit: contain`) instead of center-cropping with `cover`. The portrait 3032020481 sample (2160×3840) keeps its full head-to-hem composition on the 1977×1262 main window; the old mode showed only the torso.
+- Config schema 2 migrates the implicit v1 `cover` default to `contain` while preserving rotation, playlist, fade and glass settings. Explicit `cover` remains available. The management panel now offers “适应屏幕 / 铺满裁剪”, and changing it remounts the active Scene without restarting the service.
+- Native cursor feedback now samples pointer delta, click edges and persistent water simulation at 60 Hz, matching the installed Wallpaper Engine Scene rate, while rendering continues at 235–240 FPS. Rendering at 240 Hz no longer turns continuous mouse motion into tiny per-frame deltas with an excessive per-frame decay floor.
+
+### Validation
+
+- Identical 81-point / ~1.27 s continuous pointer trajectory: v0.6.0 peaked at 8,548,121 force units at 494 ms and collapsed to 697 by the end of motion; v0.6.1 rose to 18,714,516 during motion, 19,174,310 at 350 ms after stopping and 12,693,486 after 1.25 s. Measured pointer steps were 60.2 Hz (16.6 ms) while canvas callbacks remained about 239 FPS.
+- `nezuko for vertical` contain screenshot preserves the whole character; the cover comparison crops the head as reported. Runtime option and vertex projection switched live between modes with `issues=[]`.
+- 25 automated tests pass with system Node and the packaged Node.js 22.23.1. Public v0.6.1 archive is re-downloaded and hash-checked against local, checksum and GitHub digest.
+
+### Compatibility
+
+- Video, Web, Native Glass, 300-second random/sequential rotation, custom playlist, full-video warmup, Scene effect families, launcher/guard and explicit `Install.cmd` shortcut consent remain unchanged.
+- Config schema advances from 1 to 2 only for the display-fit migration. Public v0.2.0–v0.6.0 tags and release assets remain unchanged.
+
 ## 0.6.0 — 2026-12-19
 
 ### Added
