@@ -74,11 +74,31 @@ export function installSceneRuntime(createShaderCompiler, createTextRuntime, cre
       let length = (token & 15) + 4;
       if ((token & 15) === 15) { let extra; do { extra = data[s++]; length += extra; } while (extra === 255 && s < data.length); }
       if (d + length > out.length) throw new Error('Invalid LZ4 match length');
-      for (let i = 0; i < length; i += 1) out[d + i] = out[d - offset + i];
+      if (offset >= length) out.copyWithin(d, d - offset, d - offset + length);
+      else { const first = offset; out.copyWithin(d, d - offset, d); let filled = first; while (filled < length) { const chunk = Math.min(filled, length - filled); out.copyWithin(d + filled, d, d + chunk); filled += chunk; } }
       d += length;
     }
     if (d !== outputLength) throw new Error(`LZ4 size mismatch: ${d} != ${outputLength}`);
     return out;
+  }
+
+  // Resumable LZ4 block decoder used to prepare the next animated-texture
+  // atlas in small time slices instead of stalling one render frame.
+  function createLz4Decoder(data, outputLength, out = new Uint8Array(outputLength)) {
+    let s = 0; let d = 0;
+    function token() {
+      const value = data[s++]; let literals = value >>> 4;
+      if (literals === 15) { let extra; do { extra = data[s++]; literals += extra; } while (extra === 255 && s < data.length); }
+      if (s + literals > data.length || d + literals > out.length) throw new Error('Invalid LZ4 literal length');
+      out.set(data.subarray(s, s + literals), d); s += literals; d += literals; if (s >= data.length) return literals;
+      if (s + 2 > data.length) throw new Error('Invalid LZ4 match offset'); const offset = data[s] | (data[s + 1] << 8); s += 2; if (!offset || offset > d) throw new Error('Invalid LZ4 back reference');
+      let length = (value & 15) + 4; if ((value & 15) === 15) { let extra; do { extra = data[s++]; length += extra; } while (extra === 255 && s < data.length); }
+      if (d + length > out.length) throw new Error('Invalid LZ4 match length');
+      if (offset >= length) out.copyWithin(d, d - offset, d - offset + length);
+      else { out.copyWithin(d, d - offset, d); let filled = offset; while (filled < length) { const chunk = Math.min(filled, length - filled); out.copyWithin(d + filled, d, d + chunk); filled += chunk; } }
+      d += length; return literals + length;
+    }
+    return { out, progress() { return { s, d, input: data.length, output: outputLength }; }, step(maxOutputBytes) { let produced = 0; let largest = 0; while (s < data.length && produced < maxOutputBytes) { const amount = token(); produced += amount; if (amount > largest) largest = amount; } if (s >= data.length) { if (d !== outputLength) throw new Error(`LZ4 size mismatch: ${d} != ${outputLength}`); return { done: true, produced, largest }; } return { done: false, produced, largest }; } };
   }
 
   function parseTexture(bytes) {
@@ -115,10 +135,49 @@ export function installSceneRuntime(createShaderCompiler, createTextRuntime, cre
     const packed = bytes.subarray(p, p + packedSize);
     const video = (flags & 32) !== 0;
     let pixels = packed;
-    if (!video && compression === 1) {
+    if (!video && compression === 1 && !((flags & 4) !== 0 && format === 0 && rawVersion === 3)) {
       pixels = lz4(packed, unpackedSize);
     }
-    return { format, flags, declaredWidth, declaredHeight, width, height, freeImage, rawVersion, layout, video, compression, pixels };
+    return { format, flags, declaredWidth, declaredHeight, width, height, freeImage, rawVersion, layout, video, compression, pixels, container, imageCount, mipCount };
+  }
+
+  // Animated TEX files (flags bit 2) store a list of atlas images followed by
+  // a TEXS frame table. Each frame selects an image and a pixel rectangle in
+  // it, and carries its own display duration. The legacy parser above only
+  // returned the first image, which made SPRITESHEET materials sample the
+  // whole atlas as one picture.
+  function parseAnimationInfo(bytes, info) {
+    if (!info || info.format !== 0 || (info.flags & 4) === 0 || info.rawVersion !== 3) return null;
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength); const u32 = (offset) => dv.getUint32(offset, true); const i32 = (offset) => dv.getInt32(offset, true);
+    let p = info.container + 9; const imageCount = u32(p); p += 4; p += 4; // version 3 carries a free-image index before the image list
+    if (!imageCount || imageCount > 64 || imageCount !== info.imageCount) return null;
+    const atlases = [];
+    for (let image = 0; image < imageCount; image += 1) {
+      const mipCount = u32(p); p += 4; if (!mipCount || mipCount > 32) return null;
+      for (let mip = 0; mip < mipCount; mip += 1) {
+        const width = u32(p); const height = u32(p + 4); p += 8; const compression = u32(p); const unpackedSize = i32(p + 4); p += 8; const packedSize = i32(p); p += 4;
+        if (width < 1 || height < 1 || width > 16384 || height > 16384 || packedSize < 0 || p + packedSize > bytes.length || unpackedSize < 0) return null;
+        if (mip === 0) atlases.push({ image, width, height, compression, unpackedSize, packed: bytes.subarray(p, p + packedSize) });
+        p += packedSize;
+      }
+    }
+    if (p + 21 > bytes.length || String.fromCharCode(...bytes.subarray(p, p + 8)) !== 'TEXS0003') return null;
+    p += 9; const frameCount = u32(p); const gifWidth = u32(p + 4); const gifHeight = u32(p + 8); p += 12;
+    if (!frameCount || frameCount > 4096 || !gifWidth || !gifHeight || gifWidth > 8192 || gifHeight > 8192 || p + frameCount * 32 > bytes.length) return null;
+    const frames = []; let totalDuration = 0;
+    for (let index = 0; index < frameCount; index += 1) {
+      const offset = p + index * 32; const image = u32(offset); const duration = dv.getFloat32(offset + 4, true); const x = Math.round(dv.getFloat32(offset + 8, true)); const y = Math.round(dv.getFloat32(offset + 12, true)); const width = Math.round(dv.getFloat32(offset + 16, true)); const height = Math.round(dv.getFloat32(offset + 28, true));
+      const atlas = atlases[image]; if (!atlas || !Number.isFinite(duration) || duration <= 0 || width < 1 || height < 1 || x < 0 || y < 0 || x + width > atlas.width || y + height > atlas.height) return null;
+      frames.push({ index, image, x, y, width, height, duration, start: totalDuration }); totalDuration += duration;
+    }
+    return { frames, atlases, gifWidth, gifHeight, totalDuration };
+  }
+
+  function decodeAtlas(animation, index) {
+    const atlas = animation.atlases[index]; if (!atlas) throw new Error(`Animated texture atlas ${index} is missing`);
+    if (atlas.compression === 0 && atlas.unpackedSize === 0) return atlas.packed;
+    if (atlas.compression === 1) return lz4(atlas.packed, atlas.unpackedSize);
+    throw new Error(`Animated texture atlas compression ${atlas.compression} is unsupported`);
   }
 
   class SceneRuntime {
@@ -585,6 +644,13 @@ void main(){
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       const clamp = (info.flags & 2) !== 0; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, clamp ? gl.CLAMP_TO_EDGE : gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, clamp ? gl.CLAMP_TO_EDGE : gl.REPEAT);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      const animation = parseAnimationInfo(bytes, info);
+      if (!animation && (info.flags & 4) !== 0) throw new Error(`Animated texture header is unsupported: format=${info.format} flags=${info.flags} rawVersion=${info.rawVersion} images=${info.imageCount} container=${info.container} bytes=${bytes.length}`);
+      if (animation) {
+        animation.atlasOrder = [...new Set(animation.frames.map((item) => item.image))]; animation.decoded = new Map(); animation.recycle = []; animation.prefetch = null; animation.stats = { switches: 0, prefetched: 0, syncFallbacks: 0, pushes: 0, pops: 0, pumps: 0, decodeMs: 0, misses: [] };
+        const frame = { texture, width: animation.gifWidth, height: animation.gifHeight, info, animation, animated: true, decodedAtlas: null, loadedAtlas: -1, framePixels: new Uint8Array(animation.gifWidth * animation.gifHeight * 4), lastFrame: -1, lastFrameAt: -1 };
+        this.updateAnimatedFrame(frame, 0, true); this.trackTexture(texture, animation.gifWidth * animation.gifHeight * 4, 'scene-animated-frame'); return frame;
+      }
       if (info.video) {
         const blob = new Blob([info.pixels], { type: 'video/mp4' }); const url = URL.createObjectURL(blob); const video = document.createElement('video'); video.muted = true; video.loop = true; video.playsInline = true; video.preload = 'auto'; video.src = url;
         await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('Video texture did not become ready')), 20000); video.addEventListener('loadeddata', () => { clearTimeout(timer); resolve(); }, { once: true }); video.addEventListener('error', () => { clearTimeout(timer); reject(new Error('Video texture decode failed')); }, { once: true }); });
@@ -605,6 +671,44 @@ void main(){
         const internal = format === 4 ? 0x83F3 : format === 6 ? 0x83F2 : 0x83F1; gl.compressedTexImage2D(gl.TEXTURE_2D, 0, internal, width, height, 0, pixels.subarray(0, expected)); this.trackTexture(texture, expected, 'scene-image-compressed'); return { texture, width, height, info };
       }
       gl.deleteTexture(texture); throw new Error(`Texture format ${format} is unsupported for ${name}`);
+    }
+
+    frameAt(animation, time) {
+      const duration = Math.max(0.0001, animation.totalDuration); const elapsed = Math.max(0, Number(time) || 0); const wrapped = elapsed >= duration ? elapsed % duration : elapsed;
+      for (const frame of animation.frames) if (wrapped < frame.start + frame.duration) return frame;
+      return animation.frames[animation.frames.length - 1];
+    }
+
+    updateAnimatedFrame(texture, time, force = false) {
+      const animation = texture.animation; const frame = this.frameAt(animation, time); const prefetchBudget = Math.max(3, Math.min(12, this.frameDelta > 0 ? this.frameDelta * 1000 * 0.42 : 4)); if (!force && texture.lastFrame === frame.index) { this.pumpAtlasPrefetch(texture, prefetchBudget); return; }
+      if (texture.loadedAtlas !== frame.image) {
+        const previous = texture.decodedAtlas; const ready = animation.decoded.get(frame.image); animation.decoded.delete(frame.image); if (!ready && animation.prefetch?.index === frame.image) animation.prefetch = null; texture.decodedAtlas = ready || decodeAtlas(animation, frame.image); texture.loadedAtlas = frame.image;
+        animation.stats.switches += 1; if (ready) animation.stats.prefetched += 1; else { animation.stats.syncFallbacks += 1; animation.stats.misses.push(frame.image); }
+        if (previous && previous !== texture.decodedAtlas) { animation.recycle.push(previous); animation.stats.pushes += 1; }
+        this.startNextAtlasPrefetch(texture, force);
+      }
+      const atlas = animation.atlases[frame.image]; const width = animation.gifWidth; const height = animation.gifHeight; const pixels = texture.framePixels; const rowBytes = width * 4;
+      if (frame.width !== width || frame.height !== height) throw new Error(`Animated texture frame ${frame.index} is ${frame.width}x${frame.height}, expected ${width}x${height}`);
+      for (let y = 0; y < height; y += 1) { const source = ((frame.y + y) * atlas.width + frame.x) * 4; pixels.set(texture.decodedAtlas.subarray(source, source + rowBytes), y * rowBytes); }
+      const gl = this.gl; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texture.texture); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      if (force || texture.uploadedFrame === undefined) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels); texture.uploadedFrame = true; } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      texture.lastFrame = frame.index; texture.lastFrameAt = time; this.pumpAtlasPrefetch(texture, prefetchBudget);
+    }
+
+    startNextAtlasPrefetch(texture, warmup = false) {
+      const animation = texture.animation; if (animation.prefetch || animation.atlasOrder.length < 2) return; const position = animation.atlasOrder.indexOf(texture.loadedAtlas); if (position < 0) return;
+      let index = -1; for (let step = 1; step < animation.atlasOrder.length; step += 1) { const candidate = animation.atlasOrder[(position + step) % animation.atlasOrder.length]; if (candidate !== texture.loadedAtlas && !animation.decoded.has(candidate)) { index = candidate; break; } } if (index < 0) return;
+      const atlas = animation.atlases[index]; if (!atlas || atlas.compression !== 1 || !atlas.unpackedSize) return;
+      const recycled = animation.recycle.pop(); if (recycled) animation.stats.pops += 1; const capacity = recycled && recycled.buffer ? recycled.buffer.byteLength : 0; let out;
+      if (capacity >= atlas.unpackedSize && atlas.unpackedSize >= capacity * 0.5) out = new Uint8Array(recycled.buffer, 0, atlas.unpackedSize);
+      else { out = new Uint8Array(atlas.unpackedSize); if (recycled) animation.recycle.push(recycled); }
+      animation.prefetch = { index, decoder: createLz4Decoder(atlas.packed, atlas.unpackedSize, out) };
+      if (warmup) this.pumpAtlasPrefetch(texture, 120);
+    }
+
+    pumpAtlasPrefetch(texture, budget = 4) {
+      const animation = texture.animation; const pending = animation.prefetch; if (!pending) return;
+      const started = performance.now(); const result = pending.decoder.step(Math.max(262144, budget * 800000)); animation.stats.pumps += 1; animation.stats.decodeMs += performance.now() - started; animation.stats.largestToken = Math.max(animation.stats.largestToken || 0, result.largest || 0); if (result.done) { animation.decoded.set(pending.index, pending.decoder.out); animation.prefetch = null; if (animation.recycle.length) this.startNextAtlasPrefetch(texture, false); }
     }
 
     vec(value, fallback) {
@@ -795,10 +899,10 @@ void main(){
         type: 'particle', object, index, definition, pass, texture, program, particles: [], accumulator: 0,
         rng: this.seedFor((Number(object.id) || 1) * 2654435761 + index * 97), lastTime: 0, simTime: 0,
         maxCount: Math.max(0, Math.min(20000, Math.trunc(this.number(definition.maxcount, 0)))),
-        initializers: new Map(), operators: new Map(), emitters: [], renderer: withRope ? 'ropetrail' : withSprite ? 'sprite' : 'unsupported', trailLength: withRope ? ropeLength : 0, unsupportedRenderers: renderers.filter((name) => name !== 'sprite' && !(withRope && name === 'ropetrail')),
+        initializers: new Map(), operators: new Map(), operatorLists: new Map(), emitters: [], renderer: withRope ? 'ropetrail' : withSprite ? 'sprite' : 'unsupported', trailLength: withRope ? ropeLength : 0, unsupportedRenderers: renderers.filter((name) => name !== 'sprite' && !(withRope && name === 'ropetrail')),
       };
       for (const item of definition.initializer || []) layer.initializers.set(item.name, item);
-      for (const item of definition.operator || []) layer.operators.set(item.name, item);
+      for (const item of definition.operator || []) { layer.operators.set(item.name, item); if (item.name === 'sizechange' || item.name === 'colorchange') { const list = layer.operatorLists.get(item.name) || []; list.push(item); layer.operatorLists.set(item.name, list); } }
       for (const item of definition.emitter || []) layer.emitters.push({ ...item, accumulator: 0, rate: Math.max(0, this.number(item.rate, 0)) });
       if (!withSprite && !withRope) {
         // Rope/trail renderers are tracked explicitly until their spring
@@ -874,14 +978,15 @@ void main(){
     }
 
     particleSize(layer, p) {
-      let factor = 1; const ops = layer.operators; const change = ops.get('sizechange'); if (change) { const u = Math.min(1, Math.max(0, p.age / p.life)); factor *= 1 + this.number(change.startvalue, 0) + (this.number(change.endvalue, 0) - this.number(change.startvalue, 0)) * u; }
+      let factor = 1; const ops = layer.operators; const fraction = Math.min(1, Math.max(0, p.age / Math.max(0.0001, p.life)));
+      for (const change of layer.operatorLists?.get('sizechange') || []) factor *= Math.max(0, particleMath.ramp(fraction, change.starttime, change.endtime, this.number(change.startvalue, 1), this.number(change.endvalue, 0)));
       const osc = ops.get('oscillatesize'); if (osc) { const frequency = this.randomBetween(() => p.scaleSize, this.number(osc.frequencymin, 0.5), this.number(osc.frequencymax, osc.frequencymin ?? 1)); const mix = 0.5 + 0.5 * Math.sin(layer.simTime * Math.PI * 2 * frequency + p.frequencySize); factor *= this.number(osc.scalemin, 1) * (1 - mix) + this.number(osc.scalemax, 1) * mix; }
       return p.size * factor;
     }
 
     particleColor(layer, p) {
-      let r = p.r; let g = p.g; let b = p.b; const change = layer.operators.get('colorchange');
-      if (change) { const target = this.vec(change.endvalue, [r * 255, g * 255, b * 255]); const start = this.number(change.starttime, 0); const u = Math.min(1, Math.max(0, (p.age / p.life - start) / Math.max(0.001, 1 - start))); r += (target[0] / 255 - r) * u; g += (target[1] / 255 - g) * u; b += (target[2] / 255 - b) * u; }
+      let r = p.r; let g = p.g; let b = p.b; const fraction = Math.min(1, Math.max(0, p.age / Math.max(0.0001, p.life)));
+      for (const change of layer.operatorLists?.get('colorchange') || []) { const from = this.vec(change.startvalue, [1, 1, 1]); const to = this.vec(change.endvalue, [0, 0, 0]); r *= Math.max(0, particleMath.ramp(fraction, change.starttime, change.endtime, from[0] ?? 1, to[0] ?? 0)); g *= Math.max(0, particleMath.ramp(fraction, change.starttime, change.endtime, from[1] ?? 1, to[1] ?? 0)); b *= Math.max(0, particleMath.ramp(fraction, change.starttime, change.endtime, from[2] ?? 1, to[2] ?? 0)); }
       return [r, g, b];
     }
 
@@ -1023,7 +1128,7 @@ void main(){
       const tint = this.vec(layer.object.color, [1, 1, 1]); const alpha = (Number.isFinite(Number(layer.object.alpha)) ? Number(layer.object.alpha) : 1) * (Number.isFinite(Number(layer.object.brightness)) ? Number(layer.object.brightness) : 1);
       for (let passIndex = 0; passIndex < layer.passes.length; passIndex += 1) {
         const item = layer.passes[passIndex]; gl.useProgram(item.program.program); const vertices = new Float32Array(item.vertices.length); for (let index = 0; index < item.vertices.length; index += 4) { vertices[index] = item.vertices[index]; vertices[index + 1] = -item.vertices[index + 1]; vertices[index + 2] = item.vertices[index + 2]; vertices[index + 3] = item.vertices[index + 3]; }
-        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, item.texture.texture); gl.uniform1i(item.program.uTexture, 0); gl.uniform4f(item.program.uColor, tint[0] ?? 1, tint[1] ?? 1, tint[2] ?? 1, 1); gl.uniform1f(item.program.uAlpha, alpha); gl.uniform1f(item.program.uFeather, this.ambientTargets ? 0.055 : 0);
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW); if (item.texture.animated) this.updateAnimatedFrame(item.texture, time); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, item.texture.texture); gl.uniform1i(item.program.uTexture, 0); gl.uniform4f(item.program.uColor, tint[0] ?? 1, tint[1] ?? 1, tint[2] ?? 1, 1); gl.uniform1f(item.program.uAlpha, alpha); gl.uniform1f(item.program.uFeather, this.ambientTargets ? 0.055 : 0);
         if (passIndex > 0) { const blending = item.pass.blending; gl.enable(gl.BLEND); if (blending === 'additive') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE); else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
@@ -1098,7 +1203,7 @@ void main(){
           const { pass, program, texture, vertices } = item;
           gl.useProgram(program.program); if (!this.vertexBuffer) this.vertexBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
           gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.DYNAMIC_DRAW);
-          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texture.texture); gl.uniform1i(program.uTexture, 0); gl.uniform4f(program.uColor, a[0] ?? 1, a[1] ?? 1, a[2] ?? 1, 1); gl.uniform1f(program.uAlpha, alpha); gl.uniform1f(program.uFeather, this.ambientTargets ? 0.055 : 0);
+          if (texture.animated) this.updateAnimatedFrame(texture, time); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texture.texture); gl.uniform1i(program.uTexture, 0); gl.uniform4f(program.uColor, a[0] ?? 1, a[1] ?? 1, a[2] ?? 1, 1); gl.uniform1f(program.uAlpha, alpha); gl.uniform1f(program.uFeather, this.ambientTargets ? 0.055 : 0);
           if (pass.blending === 'additive') { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE); } else if (pass.blending === 'normal' || pass.blending === 'translucent' || pass.blending == null) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); } else { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
           gl.drawArrays(gl.TRIANGLES, 0, 6); completed += 1;
         }
