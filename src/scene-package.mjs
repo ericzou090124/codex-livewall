@@ -35,7 +35,19 @@ function verifiedEffectCombos(family, combos) {
     if (Object.hasOwn(combos, 'BLENDMODE') && Object.hasOwn(combos, 'COPYBG')) return Number(combos.BLENDMODE) === 9 && Number(combos.COPYBG) === 0;
     return Number(combos.NOISE) === 1;
   }
-  if (family === 'lightshafts') return Number(combos.BLENDMODE) === 31 && Number(combos.WRITEALPHA) === 0 && Number(combos.RAYMODE) === 0 && Number(combos.RENDERING) === 0 && Number(combos.RAYCORNER) === 0 && Number(combos.MASK) === 0;
+  if (family === 'lightshafts') {
+    const base = Number(combos.BLENDMODE) === 31 && Number(combos.WRITEALPHA) === 0 && Number(combos.MASK) === 0;
+    if (!base) return false;
+    const rayMode = Number(combos.RAYMODE) || 0; const rendering = Number(combos.RENDERING) || 0; const corner = Number(combos.RAYCORNER) || 0;
+    if (Number(combos.DIRECTDRAW) === 1) {
+      // Standalone shape beams bypass an input texture.  Admit the two ray
+      // geometries that have device fixtures: linear (edge-to-edge) and the
+      // verified top-right corner fan used by the 3674480971 scene.
+      if (rayMode === 0) return rendering === 0 || rendering === 1;
+      return rayMode === 2 && corner === 1 && (rendering === 0 || rendering === 1);
+    }
+    return rayMode === 0 && rendering === 0 && corner === 0;
+  }
   if (family === 'cursorripple') {
     const keys = Object.keys(combos).sort().join(',');
     if (keys === 'PERSPECTIVE') return Number(combos.PERSPECTIVE) === 1;
@@ -101,13 +113,18 @@ export function closePackage(pkg) { try { fs.closeSync(pkg.fd); } catch {} }
 
 function jsonEntry(pkg, name) { const bytes = readPackageEntry(pkg, name); return bytes ? decodeJson(bytes) : null; }
 
+function visibleByDefault(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value.value !== false && value.value !== 0;
+  return value !== false && value !== 0;
+}
+
 /** Static capability classification. It never claims support for a pass that
  * the independent renderer has not implemented; UI and scheduler use this. */
 export function inspectScenePackage(file) {
   let pkg;
   try {
     pkg = readPackageIndex(file); const scene = jsonEntry(pkg, 'scene.json'); if (!scene) throw new Error('scene.json is missing');
-    const objects = Array.isArray(scene.objects) ? scene.objects : []; const renderers = new Set(); const materials = new Set(); const blockers = []; let imageObjects = 0; let particleObjects = 0; let textObjects = 0; let otherObjects = 0; let effectReferences = 0; let verifiedEffectPasses = 0; let verifiedFramebuffers = 0; let animatedModels = 0; let audioObjects = 0;
+    const objects = Array.isArray(scene.objects) ? scene.objects : []; const renderers = new Set(); const materials = new Set(); const blockers = []; let imageObjects = 0; let particleObjects = 0; let shapeObjects = 0; let textObjects = 0; let otherObjects = 0; let effectReferences = 0; let verifiedEffectPasses = 0; let verifiedFramebuffers = 0; let animatedModels = 0; let audioObjects = 0;
     const unsupportedShaders = new Set();
     const failEffect = (label, reason) => blockers.push(`effect reference ${label}: ${reason}`);
     const checkEffects = (effects) => {
@@ -148,8 +165,8 @@ export function inspectScenePackage(file) {
       }
     };
     for (const object of objects) {
-      if (object.visible === false) continue;
-      const effects = (Array.isArray(object.effects) ? object.effects : []).filter((effect) => effect && (effect.visible === undefined || (typeof effect.visible === 'object' ? effect.visible?.value !== false : effect.visible !== false)));
+      if (!visibleByDefault(object.visible)) continue;
+      const effects = (Array.isArray(object.effects) ? object.effects : []).filter((effect) => effect && visibleByDefault(effect.visible));
       if (effects.length) effectReferences += effects.length;
       if (Array.isArray(object.animationlayers) && object.animationlayers.length) animatedModels += 1;
       if (object.sound || object.volume !== undefined || object.startsilent !== undefined) audioObjects += 1;
@@ -167,6 +184,12 @@ export function inspectScenePackage(file) {
           if (!Array.isArray(material?.passes) || !material.passes.some((pass) => Array.isArray(pass.textures) && pass.textures.length)) blockers.push('particle material has no texture pass');
         }
         catch { blockers.push('unreadable particle system'); }
+      } else if (object.shape !== undefined) {
+        // A shape is a procedural primitive, not an image substitute.  Only a
+        // full-projection quad backed by a verified direct-draw effect has a
+        // real producer in the independent renderer.
+        if (object.shape === 'quad' && effects.length) { shapeObjects += 1; checkEffects(effects); }
+        else blockers.push(`shape ${String(object.shape || '<missing>')} has no verified direct-draw effect`);
       } else if (Object.hasOwn(object, 'text')) textObjects += 1;
       else otherObjects += 1;
     }
@@ -183,7 +206,7 @@ export function inspectScenePackage(file) {
     if (!objects.length) blockers.push('no scene objects');
     const uniqueBlockers = [...new Set(blockers)];
     const support = uniqueBlockers.length ? ((imageObjects || particleObjects) ? 'experimental' : 'unsupported') : 'native';
-    return { support, playable: support === 'native', quality: support === 'native' ? 'native-realtime' : support === 'experimental' ? 'base-layers-only' : 'none', blockers: uniqueBlockers, features: { packageVersion: pkg.version, entries: pkg.index.size, objects: objects.length, images: imageObjects, particles: particleObjects, texts: textObjects, other: otherObjects, effects: effectReferences, verifiedEffectPasses, verifiedFramebuffers, renderers: [...renderers], materials: materials.size, unsupportedShaders: [...unsupportedShaders] } };
+    return { support, playable: support === 'native', quality: support === 'native' ? 'native-realtime' : support === 'experimental' ? 'base-layers-only' : 'none', blockers: uniqueBlockers, features: { packageVersion: pkg.version, entries: pkg.index.size, objects: objects.length, images: imageObjects, particles: particleObjects, shapes: shapeObjects, texts: textObjects, other: otherObjects, effects: effectReferences, verifiedEffectPasses, verifiedFramebuffers, renderers: [...renderers], materials: materials.size, unsupportedShaders: [...unsupportedShaders] } };
   } catch (error) { return { support: 'unsupported', playable: false, quality: 'none', blockers: [String(error?.message || error)], features: {} }; }
   finally { if (pkg) closePackage(pkg); }
 }

@@ -13,8 +13,8 @@ test('defaults target five minute random rotation and safe bounded playback', ()
   assert.equal(DEFAULT_CONFIG.glassScrim, 0.24);
   assert.equal(DEFAULT_CONFIG.warmAllVideos, true);
   assert.equal(DEFAULT_CONFIG.cacheBudgetMB, 2048);
-  assert.equal(DEFAULT_CONFIG.fit, 'contain');
-  assert.equal(DEFAULT_CONFIG.schemaVersion, 2);
+  assert.equal(DEFAULT_CONFIG.fit, 'cover');
+  assert.equal(DEFAULT_CONFIG.schemaVersion, 3);
   assert.deepEqual(DEFAULT_CONFIG.playlist, []);
 });
 
@@ -28,8 +28,9 @@ test('normalizer validates enum values, de-duplicates playlist and clamps ranges
   assert.equal(normalizeConfig({ appearance: 'glass' }).appearance, 'livewall');
   assert.equal(normalizeConfig({ appearance: 'auto' }).appearance, 'livewall');
   assert.equal(normalizeConfig({ fit: 'cover' }).fit, 'cover');
-  assert.equal(normalizeConfig({ schemaVersion: 1, fit: 'cover' }).fit, 'contain');
-  assert.equal(normalizeConfig({ schemaVersion: 1, fit: 'cover' }).schemaVersion, 2);
+  assert.equal(normalizeConfig({ fit: 'contain' }).fit, 'contain');
+  assert.equal(normalizeConfig({ schemaVersion: 2, fit: 'contain' }).fit, 'cover');
+  assert.equal(normalizeConfig({ schemaVersion: 2, fit: 'contain' }).schemaVersion, 3);
   assert.throws(() => normalizeConfig({ order: 'shuffle' }), /random or sequential/);
 });
 
@@ -47,14 +48,16 @@ test('config store persists atomically and reloads external edits', () => {
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
-test('config store migrates the implicit v1 cover default to complete-screen fit', () => {
+test('config store migrates legacy contain and cover defaults to full-window cover', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clw-config-migrate-'));
   const file = path.join(directory, 'config.json');
-  fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, fit: 'cover', rotationSeconds: 600 }));
+  fs.writeFileSync(file, JSON.stringify({ schemaVersion: 2, fit: 'contain', rotationSeconds: 600 }));
   const store = new ConfigStore(file);
-  assert.equal(store.value.schemaVersion, 2);
-  assert.equal(store.value.fit, 'contain');
+  assert.equal(store.value.schemaVersion, 3);
+  assert.equal(store.value.fit, 'cover');
   assert.equal(store.value.rotationSeconds, 600);
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).fit, 'contain');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).fit, 'cover');
+  store.update({ fit: 'contain' });
+  assert.equal(new ConfigStore(file).value.fit, 'contain');
   fs.rmSync(directory, { recursive: true, force: true });
 });

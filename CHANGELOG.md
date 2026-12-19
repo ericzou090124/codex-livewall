@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.0 — 2026-12-19
+
+### Added
+
+- Full-window default for every wallpaper type: `fit: cover` is now the schema 3 default, and version 1–2 persisted contain/ambient defaults migrate once to cover. The live 5102×2160 ultrawide video now fills the 1707×1066 Codex window without black bars. Explicit `contain` remains available for complete portrait framing and ambient extension.
+- Independent `shape:"quad"` rendering for verified direct-draw `lightshafts` configurations: linear edge-to-edge rays and the top-right corner fan. Geometry uses the orthogonal projection dimensions and the real Codex WebGL2 context; no screenshot, video transcode or external wallpaper runtime is involved.
+- Full parent/child world transforms for images, shapes and sprite particles, with Wallpaper Engine angles interpreted in radians. Object and effect visibility resolve boolean values and `{user,value}` defaults, including project-provided overrides.
+- Shader translation for HLSL `atan2`, RGBA texture-format combos and colored gradient sampling. The runtime paints an original 256×256 RGBA white-noise sheet and original iridescent, ice and fire gradient ramps for stock semantic roles.
+
+### Device verification
+
+- 3674480971: 2561×1599 real Codex WebGL2, one shape layer, no issues; rAF 240 FPS with 0 dropped. Independent shape contribution covered 4,366 pixels, 2,833 changed over time; 1280×720, 1600×900 and 1920×1080 output sizes all produced readback temporal differences.
+- 3489495115: 2561×1599 real Codex WebGL2, one shape layer and 14 parented layers, no issues; rAF 240 FPS with 0 dropped. Shape contribution covered 661,545 pixels, 600,426 changed over time; 1280×720, 1600×900, 1920×1080, 960×720 and 720×1280 all produced readback temporal differences.
+- Regression scene 3473549081 (34-pass FBO chain, three parented layers) remained at 240 FPS with no renderer errors. Local compatibility totals are 27 native, 38 experimental, 0 unsupported.
+- 27 automated tests pass with system Node; the packaged runtime and public archive are checked during release.
+
+### Compatibility
+
+- Video original-file playback, Web isolated Chromium execution, Native Glass, five-minute rotation, custom lists, full warmup and launcher/guard/shortcut behavior remain in place. Existing v0.2.0–v0.6.2 tags and releases are preserved.
+
 ## 0.6.2 — 2026-12-19
 
 ### Added

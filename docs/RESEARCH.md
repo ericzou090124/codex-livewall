@@ -75,6 +75,13 @@ Microsoft Store 注册的普通 Codex 图标不会传入自定义调试参数，
 - 正常同方向电脑 Scene 不应用延展层或羽化，仍以原生铺满投影专注渲染作者场景。另发现初始化顺序先用默认 canvas 尺寸算顶点再 resize 会让 contain 比例偏窄；已改为先按真实设备像素 resize，并在后续窗口尺寸变化时重算顶点。
 - 指针自检使用正常横屏 Scene3656628849：单次移动后16 ms读回非零力场；1.33 s连续轨迹期间采样约59.3 Hz、渲染456–472 FPS，力场从残留2.93M增至29.66M且167,424个反馈像素全部非零。画布截图确认脸部、头发与手部周围整张 Scene 均出现实时折射，因此保留当前60 Hz采样/高刷新合成方案。
 
+### v0.7.0：默认全界面铺满、shape 光束与场景层级
+
+- 最新用户反馈指出超宽 Video 仍按 contain 在 Codex 窗口上下留下黑框。直接检查运行中的 5102×2160 视频、1707×1066 窗口、舞台覆盖矩形与状态后，把 schema 3 的全局默认改为 cover，并迁移旧 v1/v2 的 contain/ambient 默认；显式 contain 仍保留。实测同一条视频由内容区上下黑边改为铺满窗口。
+- 阅读 Wallpaper Engine 官方 [Light Shafts Effect](https://docs.wallpaperengine.io/en/scene/effects/effect/lightshafts.html) 与 [Shader Variables](https://docs.wallpaperengine.io/en/scene/shader/variables.html)，核对 Linear / Radial / Corner、DIRECTDRAW、颜色/渐变、噪声、速度与羽化语义；只读检查本机官方预览 scene 以确认 shape quad 在正交投影下没有显式 size，默认几何取投影尺寸。公开研究与本机预览只用于格式/数学求证，没有复制其 shader、贴图或运行时到 LiveWall。
+- 两个目标包的差异都收敛到 `shape:"quad"`：3674480971 为 DIRECTDRAW 右上角射线并带渐变，3489495115 为线性射线并含 14 个 parent 子层。独立实现以投影尺寸生成真实四边形，沿 parent 链用弧度旋转/缩放/平移合成世界矩阵，图像、形状与粒子共用投影；颜色渐变和白噪声均由 Canvas/PRNG 原创生成。
+- 首次真机编译暴露 HLSL `atan2` 在 GLSL ES 中需映射到 `atan`；随后读回确认默认 `.rrr` 会把渐变压成灰度，因此补上 RGBA formatcombo。白噪声角色依据公开反推的系统纹理格式说明修正为均匀独立 RGBA，使光束产生可见而稀疏的实时变化。最终两个目标及34-pass FBO 回归均在官方 Codex WebGL2 通过，详见兼容矩阵与任务证据。
+
 ## 质量结论
 
-在不借用其他壁纸引擎运行时的前提下，Web 三类本地项目达到原始 HTML/视频/Canvas 的实时原生路径；Scene 基础栈与已验证效果族可在原生 GPU 上实时绘制并保持源纹理尺寸。v0.4.0 的读回像素与截图证明水波、植被、云层、光晕、FBO 卷积及后处理确实在工作；v0.6.0 的反馈 FBO、指针事件、点击脉冲与画布截图证明交互 cursorripple 在实时运行，v0.6.1 又修正了显示裁切和60 Hz采样节奏。SceneScript、骨骼/绳带粒子、文字排版、音频反应、cursorripple 的未验证遮罩/着色变体及其余效果族仍未完成逐项质量对等。把它们用近似画面或低清视频冒充完成会违反质量要求，因此公开矩阵保留 40 项缺口，并把默认播放、预热和发布范围限制在真正达标的项目。
+在不借用其他壁纸引擎运行时的前提下，Web 三类本地项目达到原始 HTML/视频/Canvas 的实时原生路径；Scene 基础栈与已验证效果族可在原生 GPU 上实时绘制并保持源纹理尺寸。v0.4.0 的读回像素与截图证明水波、植被、云层、光晕、FBO 卷积及后处理确实在工作；v0.6.0 的反馈 FBO、指针事件、点击脉冲与画布截图证明交互 cursorripple 在实时运行，v0.6.1 修正采样节奏，v0.7.0 再补齐 shape 光束、父子世界变换与全类型默认铺满。SceneScript、骨骼/绳带粒子、文字排版、音频反应、cursorripple 的未验证遮罩/着色变体及其余效果族仍未完成逐项质量对等。把它们用近似画面或低清视频冒充完成会违反质量要求，因此公开矩阵保留 38 项缺口，并把默认播放、预热和发布范围限制在真正达标的项目。

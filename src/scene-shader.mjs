@@ -152,7 +152,11 @@ vec3 ApplyBlending(int mode, vec3 destination, vec3 source, float blend) {
 
   function preprocess(source, environment, resolveInclude, stageName) {
     const expanded = expandIncludes(source, resolveInclude);
-    const environmentCopy = { ...environment };
+    // Texture-format combos are implicit shader annotations rather than
+    // [COMBO] declarations.  Keep their symbolic names distinct so branches
+    // such as `TEX2FORMAT == FORMAT_R8` are evaluated rather than collapsing
+    // every unknown identifier to zero.
+    const environmentCopy = { FORMAT_R8: 1, FORMAT_RG88: 2, FORMAT_RGB: 3, FORMAT_RGBA: 4, ...environment };
     const output = [];
     const stack = [];
     const active = () => stack.every((entry) => entry.active);
@@ -198,7 +202,7 @@ vec3 ApplyBlending(int mode, vec3 destination, vec3 source, float blend) {
   }
 
   function transform(stage, source, combos) {
-    let body = source.replace(/\btexture2D\s*\(/g, 'texture(');
+    let body = source.replace(/\btexture2D\s*\(/g, 'texture(').replace(/\batan2\s*\(/g, 'atan(');
     // Author shaders rely on implicit integer-to-float promotion.  GLSL ES
     // 3.00 does not, so make bare decimal literals floating point in code.
     const saved = []; const stash = (text) => { saved.push(text); return `__LW_KEEP_${saved.length - 1}__`; }; const intNames = new Set();
@@ -240,6 +244,11 @@ vec3 ApplyBlending(int mode, vec3 destination, vec3 source, float blend) {
     const materialTextures = Array.isArray(materialPass.textures) ? materialPass.textures : [];
     for (const uniform of Object.values(inspected.uniforms)) {
       const metadata = uniform.metadata || {};
+      // Procedural gradient maps and embedded colour textures are RGBA.
+      // Selecting the RGBA branch preserves their RGB channels; R/G-only
+      // packed textures can still be handled explicitly by future material
+      // metadata without changing this default.
+      if (metadata.formatcombo && combos.TEX2FORMAT === undefined) combos.TEX2FORMAT = 4;
       if (!metadata.combo || uniform.type !== 'sampler2D' || combos[metadata.combo] !== undefined) continue;
       // Texture-bound combo values describe whether the optional slot exists.
       // The stock-engine default named by the annotation counts as present.

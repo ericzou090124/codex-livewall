@@ -1,4 +1,4 @@
-# Codex LiveWall v0.6.2 架构
+# Codex LiveWall v0.7.0 架构
 
 ## 运行拓扑
 
@@ -14,7 +14,14 @@ MP4/WebM/MOV 原始字节按 256 KiB 经 CDP 送到渲染器 Blob 缓存；两�
 
 controller 直接发送 scene.pkg 到 window.__CODEX_LIVEWALL_SCENE__，浏览器模块解析容器、纹理和场景图，创建覆盖整个舞台的 WebGL2 canvas。视频、Scene、Web 之间的切换使用 opacity 过渡；Scene 失去焦点或隐藏时保留待执行的 rAF，在恢复后继续粒子时钟。
 
-Scene 默认采用智能 `fit: contain`：仅当源场景与画布方向明显不匹配（竖屏源置于横屏，或横屏源置于竖屏）时，以 `min(canvasW/worldW, canvasH/worldH)` 等比缩放并居中，世界坐标、图像顶点与粒子都使用同一投影。正常同方向电脑 Scene 自动使用原生铺满投影，不创建环境背景。用户显式选择 `cover` 则始终铺满裁剪。配置 schema 2 会将旧版无 UI 可选的隐式 cover 一次性迁移到智能 contain；配置变化由 controller 重新挂载当前 Scene。
+所有壁纸默认采用 `fit: cover` 铺满整个 Codex 窗口。Video 对原始 `<video>` 使用 `object-fit: cover`，Scene 用 `max(canvasW/worldW, canvasH/worldH)` 投影，Web iframe 保持全舞台尺寸；配置 schema 3 将旧版 1–2 的 contain/ambient 默认一次性迁移到 cover。显式 `contain` 仍可选：它是唯一触发方向错配 Scene 环境延展的模式，配置变化由 controller 重新挂载当前 Scene。
+
+### shape 图元与场景层级（v0.7.0）
+
+- `shape:"quad"` 以正交投影的 world width/height 为原始四边形尺寸，再乘对象本地变换并沿 parent 链合成世界矩阵。`angles` 按弧度读取，图像、shape、精灵粒子与 resize 共用同一套矩阵和投影。
+- 仅 `lightshafts` 的 DIRECTDRAW 已验证组合能捆绑到 shape：线性模式和右上角 RAYCORNER=1/RAYMODE=2；其它 shape/组合不进入 native。准备阶段编译作者 shader，绘制阶段直接向全屏舞台输出 premultiplied 光束并保留 authored intensity。
+- stock `util/noise` 语义由自有确定性 256×256 RGBA 白噪声图提供；`gradient_iridescent`、`gradient_ice` 等由自有 RGBA ramp 提供。翻译器将 HLSL `atan2` 映射为 GLSL `atan`，并为 formatcombo 选择 RGBA 分支，避免把彩色渐变错误压成灰度。
+- 对象/效果 `visible` 同时解析布尔值和 `{user,value}`；运行时接收 properties 覆盖，静态分类器按默认 value 阻断。状态新增 shapeLayers、parentedLayers 供真机核对。
 
 ### 智能环境延展
 
@@ -24,7 +31,7 @@ Scene 默认采用智能 `fit: contain`：仅当源场景与画布方向明显�
 
 ### 原创效果编译器
 
-`src/scene-shader.mjs` 是独立、无 npm 依赖的翻译工厂，由 controller 连同 Scene 运行时注入。它解析组合元数据，执行有限的 C 预处理（`#include` 白名单、`#if/#elif/#ifdef`、宏、未声明组合按 0），把原生 shader 方言转换为 GLSL ES 3.00 两阶段，提供 `varying/attribute/gl_FragColor`、投影/旋转/混合/模糊辅助、行向量 `mul`、浮点提升与整数数组/循环保留。表达式由递归下降解析器求值，不在 Codex CSP 下调用 `eval` 或动态 `Function`。
+`src/scene-shader.mjs` 是独立、无 npm 依赖的翻译工厂，由 controller 连同 Scene 运行时注入。它解析组合元数据，执行有限的 C 预处理（`#include` 白名单、`#if/#elif/#ifdef`、宏、未声明组合按 0），把原生 shader 方言转换为 GLSL ES 3.00 两阶段，提供 `varying/attribute/gl_FragColor`、`atan2→atan`、纹理格式常量、投影/旋转/混合/模糊辅助、行向量 `mul`、浮点提升与整数数组/循环保留。表达式由递归下降解析器求值，不在 Codex CSP 下调用 `eval` 或动态 `Function`。
 
 `src/scene-package.mjs` 在 Node 侧只读检查包与对象能力，并用同一编译器预处理实际 shader；native 还要求效果族、组合、pass 图和资源绑定匹配已实机验证的实现。未知配置继续 experimental，不参与选择、手动播放或预热。
 
@@ -47,7 +54,7 @@ CDP Fetch 在隔离目标里截获 livewall.local 请求，由 controller 按项
 
 ## 统一状态与预加载
 
-- library.counts：native / experimental / unsupported；v0.6.2 开发机保持 25 / 40 / 0（Scene native 9）。
+- library.counts：native / experimental / unsupported；v0.7.0 开发机为 27 / 38 / 0（Scene native 11，新增 3674480971 与 3489495115）。
 - runtime.backend：video-native、livewall-scene-gl、isolated-chromium-oopif。
 - runtime.quality：native-video、native-realtime、native-web；实验性项目不会启动。
 - warmAllVideos 保持全 Video 列表预算预热；原生 Scene 包也按预算预先解码到浏览器内存；Web 仅预先创建轮换下一条，避免同时运行多个复杂网页。控制台以“已就绪”统计实际预加载结果。

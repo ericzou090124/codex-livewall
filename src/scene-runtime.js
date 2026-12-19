@@ -169,6 +169,8 @@ export function installSceneRuntime(createShaderCompiler) {
       this.effectStats = { layers: 0, passes: 0 };
       this.width = 0; this.height = 0; this.lastReport = null;
       this.lastDrawnAt = null; this.frameDelta = 0;
+      this.propertyValues = options.properties && typeof options.properties === 'object' ? options.properties : {};
+      this.objectById = new Map(); this.transformCache = new Map();
       this.pointer = { x: 0.5, y: 0.5, lastX: 0.5, lastY: 0.5, held: false, pressed: false };
       this.pointerListeners = null;
       this.ambientSource = null; this.ambientTargets = null; this.ambientSignature = null; this.ambientProgram = null; this.ambientBuffer = null;
@@ -237,14 +239,18 @@ export function installSceneRuntime(createShaderCompiler) {
 
     async prepareLayers() {
       const objects = Array.isArray(this.scene.objects) ? this.scene.objects : [];
+      this.objectById = new Map(objects.map((object) => [String(object.id), object])); this.transformCache = new Map();
       for (let index = 0; index < objects.length; index += 1) {
         const object = objects[index];
-        if (object.visible === false) continue;
+        if (!this.isVisible(object.visible)) continue;
         if (object.image) {
           try { await this.prepareImageLayer(object, index); }
           catch (error) { const message = String(error?.message || error); this.prepareIssues.push(`${object.name || index}: ${message}`); this.options.onLayerError?.(message, object.name || index); }
         } else if (object.particle) {
           try { await this.prepareParticleLayer(object, index); }
+          catch (error) { const message = String(error?.message || error); this.prepareIssues.push(`${object.name || index}: ${message}`); this.options.onLayerError?.(message, object.name || index); }
+        } else if (object.shape !== undefined) {
+          try { await this.prepareShapeLayer(object, index); }
           catch (error) { const message = String(error?.message || error); this.prepareIssues.push(`${object.name || index}: ${message}`); this.options.onLayerError?.(message, object.name || index); }
         }
       }
@@ -420,6 +426,16 @@ void main(){
       const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height; const g = canvas.getContext('2d'); g.clearRect(0, 0, width, height);
       let seed = 2166136261; for (let i = 0; i < lower.length; i += 1) { seed ^= lower.charCodeAt(i); seed = Math.imul(seed, 16777619) >>> 0; }
       const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+      if (/gradient[\\/]/.test(lower)) return this.proceduralGradient(lower);
+      if (/util[\\/]noise/.test(lower)) {
+        // The stock util/noise role is an unfiltered 256px RGBA white-noise
+        // sheet with independent uniform channels.  For light shafts its red
+        // channel is sampled sparsely and magnified into streaked rays.
+        width = 256; height = 256; canvas.width = width; canvas.height = height; const image = g.createImageData(width, height);
+        for (let index = 0; index < image.data.length; index += 1) image.data[index] = Math.floor(random() * 256);
+        g.putImageData(image, 0, 0); const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+        return { texture, width, height, procedural: true, role: 'procedural-white-noise' };
+      }
       if (/noise|clouds?_256|util[\\/]clouds/.test(lower)) {
         // Original periodic value-noise textures for effect parameters whose
         // stock-engine defaults are not embedded in Workshop packages.
@@ -452,6 +468,24 @@ void main(){
       }
       g.restore(); const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       return { texture, width, height, procedural: true, role: lower };
+    }
+
+    proceduralGradient(name) {
+      // Original colour ramps for stock gradient-map roles.  They are painted
+      // directly into an RGBA texture so the author's light-shaft shader can
+      // sample real RGB instead of a missing engine asset or a flat fallback.
+      const iridescent = [[0, [255, 170, 148]], [0.16, [235, 180, 190]], [0.32, [166, 198, 226]], [0.48, [86, 170, 252]], [0.64, [108, 148, 255]], [0.8, [177, 137, 250]], [1, [102, 180, 248]]];
+      const ice = [[0, [83, 164, 238]], [0.28, [139, 211, 255]], [0.52, [210, 241, 255]], [0.72, [143, 204, 255]], [1, [78, 150, 226]]];
+      const fire = [[0, [255, 244, 196]], [0.28, [255, 180, 72]], [0.58, [242, 92, 38]], [0.8, [156, 28, 24]], [1, [54, 12, 24]]];
+      const palette = /ice|frost/.test(name) ? ice : /fire|flame|sunset/.test(name) ? fire : iridescent;
+      const width = 256; const height = 4; const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height; const context = canvas.getContext('2d'); const image = context.createImageData(width, height);
+      for (let x = 0; x < width; x += 1) {
+        const position = width === 1 ? 0 : x / (width - 1); let right = 1; while (right < palette.length - 1 && palette[right][0] < position) right += 1; const left = right - 1; const a = palette[left]; const b = palette[right]; const t = Math.max(0, Math.min(1, (position - a[0]) / Math.max(0.0001, b[0] - a[0])));
+        const rgb = [0, 1, 2].map((channel) => Math.round(a[1][channel] + (b[1][channel] - a[1][channel]) * t));
+        for (let y = 0; y < height; y += 1) { const index = (y * width + x) * 4; image.data[index] = rgb[0]; image.data[index + 1] = rgb[1]; image.data[index + 2] = rgb[2]; image.data[index + 3] = 255; }
+      }
+      context.putImageData(image, 0, 0); const gl = this.gl; const texture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const role = /ice|frost/.test(name) ? 'ice' : /fire|flame|sunset/.test(name) ? 'fire' : 'iridescent'; return { texture, width, height, procedural: true, role: `procedural-${role}-gradient` };
     }
 
     async uploadTexture(bytes, name) {
@@ -487,6 +521,54 @@ void main(){
       return fallback;
     }
 
+    isVisible(value) {
+      let resolved = value;
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        resolved = Object.hasOwn(value, 'value') ? value.value : true;
+        if (typeof value.user === 'string' && Object.hasOwn(this.propertyValues, value.user)) {
+          resolved = this.propertyValues[value.user];
+          if (resolved && typeof resolved === 'object' && Object.hasOwn(resolved, 'value')) resolved = resolved.value;
+        }
+      }
+      return resolved !== false && resolved !== 0 && resolved !== 'false';
+    }
+
+    localMatrix(object) {
+      const origin = this.vec(object.origin, [0, 0, 0]); const scale = this.vec(object.scale, [1, 1, 1]); const angles = this.vec(object.angles, [0, 0, 0]);
+      const sx = Number.isFinite(Number(scale[0])) ? Number(scale[0]) : 1; const sy = Number.isFinite(Number(scale[1])) ? Number(scale[1]) : 1;
+      // Scene angles are stored in radians.  Values such as 1.5708 and
+      // 3.14159 in the local workshop corpus are quarter/half turns.
+      const rz = this.number(angles[2], 0); const c = Math.cos(rz); const s = Math.sin(rz);
+      return { a: c * sx, b: s * sx, c: -s * sy, d: c * sy, tx: this.number(origin[0], 0), ty: this.number(origin[1], 0) };
+    }
+
+    composeMatrix(parent, local) {
+      return {
+        a: parent.a * local.a + parent.c * local.b, b: parent.b * local.a + parent.d * local.b,
+        c: parent.a * local.c + parent.c * local.d, d: parent.b * local.c + parent.d * local.d,
+        tx: parent.a * local.tx + parent.c * local.ty + parent.tx, ty: parent.b * local.tx + parent.d * local.ty + parent.ty,
+      };
+    }
+
+    worldMatrix(object, visiting = null) {
+      if (this.transformCache.has(object)) return this.transformCache.get(object);
+      const local = this.localMatrix(object);
+      if (object.parent === undefined || object.parent === null) { this.transformCache.set(object, local); return local; }
+      const active = visiting || new Set(); if (active.has(object)) return local;
+      const parent = this.objectById.get(String(object.parent)); if (!parent || parent === object || active.has(parent)) { this.transformCache.set(object, local); return local; }
+      active.add(object); const matrix = this.composeMatrix(this.worldMatrix(parent, active), local); active.delete(object);
+      this.transformCache.set(object, matrix); return matrix;
+    }
+
+    transformPoint(matrix, x, y) { return [matrix.a * x + matrix.c * y + matrix.tx, matrix.b * x + matrix.d * y + matrix.ty]; }
+
+    projectWorld(worldX, worldY, fitMode = this.effectiveFit()) {
+      const ortho = this.general.orthogonalprojection || {}; const worldW = Number(ortho.width) || this.canvas.width; const worldH = Number(ortho.height) || this.canvas.height;
+      const fitScale = fitMode === 'contain' ? Math.min(this.canvas.width / worldW, this.canvas.height / worldH) : Math.max(this.canvas.width / worldW, this.canvas.height / worldH);
+      const sx = (worldX - worldW / 2) * fitScale + this.canvas.width / 2; const sy = (worldH / 2 - worldY) * fitScale + this.canvas.height / 2;
+      return [sx / this.canvas.width * 2 - 1, 1 - sy / this.canvas.height * 2];
+    }
+
     usesAmbientLayout(width = this.canvas.width, height = this.canvas.height) {
       if (this.options.fit !== 'contain') return false;
       const ortho = this.general.orthogonalprojection || {}; const worldAspect = (Number(ortho.width) || width) / Math.max(1, Number(ortho.height) || height); const canvasAspect = width / Math.max(1, height);
@@ -499,26 +581,20 @@ void main(){
     }
 
     worldVertices(object, width, height, fitMode = this.effectiveFit()) {
-      const origin = this.vec(object.origin, [0, 0, 0]); const scale = this.vec(object.scale, [1, 1, 1]); const angles = this.vec(object.angles, [0, 0, 0]);
-      const w = width * Math.abs(scale[0] || 1); const h = height * Math.abs(scale[1] || 1); const hw = w / 2; const hh = h / 2;
-      const rz = (angles[2] || 0) * Math.PI / 180; const c = Math.cos(rz); const s = Math.sin(rz);
-      // Scene space uses a bottom-left origin with +Y upward, matching the
-      // orthographic editor coordinates and gravity direction.
+      const matrix = this.worldMatrix(object); const hw = width / 2; const hh = height / 2;
+      // Scene space uses a +Y upward orthographic world.  Local vertices are
+      // transformed through the full parent chain before projection.
       const points = [[-hw, -hh, 0, 1], [hw, -hh, 1, 1], [-hw, hh, 0, 0], [-hw, hh, 0, 0], [hw, -hh, 1, 1], [hw, hh, 1, 0]];
-      const ortho = this.general.orthogonalprojection || {}; const worldW = Number(ortho.width) || this.canvas.width; const worldH = Number(ortho.height) || this.canvas.height;
-      const fitScale = fitMode === 'contain' ? Math.min(this.canvas.width / worldW, this.canvas.height / worldH) : Math.max(this.canvas.width / worldW, this.canvas.height / worldH);
       const out = [];
       for (const [px, py, u, v] of points) {
-        const wx = (origin[0] || 0) + px * c - py * s; const wy = (origin[1] || 0) + px * s + py * c;
-        const sx = (wx - worldW / 2) * fitScale + this.canvas.width / 2; const sy = (worldH / 2 - wy) * fitScale + this.canvas.height / 2;
-        out.push(sx / this.canvas.width * 2 - 1, 1 - sy / this.canvas.height * 2, u, v);
+        const world = this.transformPoint(matrix, px, py); const projected = this.projectWorld(world[0], world[1], fitMode); out.push(projected[0], projected[1], u, v);
       }
       return out;
     }
 
     async prepareImageLayer(object, index) {
       if (typeof object.image !== 'string') throw new Error('Image layer has no model reference');
-      const effects = (Array.isArray(object.effects) ? object.effects : []).filter((effect) => effect && (effect.visible === undefined || (typeof effect.visible === 'object' ? effect.visible?.value !== false : effect.visible !== false)));
+      const effects = (Array.isArray(object.effects) ? object.effects : []).filter((effect) => effect && this.isVisible(effect.visible));
       if (/^models[\\/]util[\\/]fullscreenlayer\.json$/i.test(object.image)) {
         // This stock placeholder post-processes the frame rendered so far and
         // intentionally has no embedded model in Workshop packages.
@@ -540,6 +616,16 @@ void main(){
         if (effectPasses.length) { this.layers.push({ type: 'image', object, index, passes: prepared, effects: effectPasses }); return; }
       }
       if (prepared.length) this.layers.push({ type: 'image', object, index, passes: prepared });
+    }
+
+    async prepareShapeLayer(object, index) {
+      if (object.shape !== 'quad') throw new Error(`Shape primitive ${object.shape} is not implemented`);
+      const effects = (Array.isArray(object.effects) ? object.effects : []).filter((effect) => effect && this.isVisible(effect.visible));
+      if (!effects.length) throw new Error('Quad shape has no direct-draw effect');
+      const ortho = this.general.orthogonalprojection || {}; const width = Number(ortho.width) || this.canvas.width; const height = Number(ortho.height) || this.canvas.height;
+      const effectPasses = await this.prepareEffects(object, effects);
+      if (!effectPasses.length || effectPasses.some((effect) => effect.label !== 'lightshafts' || Number(effect.combos.DIRECTDRAW) !== 1)) throw new Error('Quad shape requires verified direct-draw lightshafts');
+      this.layers.push({ type: 'shape', object, index, width, height, effects: effectPasses, vertices: this.worldVertices(object, width, height) });
     }
 
     number(value, fallback = 0) { const number = Number(value); return Number.isFinite(number) ? number : fallback; }
@@ -656,18 +742,20 @@ void main(){
     }
 
     drawParticleLayer(layer, time) {
-      const gl = this.gl; const object = layer.object; const origin = this.vec(object.origin, [0, 0, 0]); const objectScale = this.vec(object.scale, [1, 1, 1]); const objectAngles = this.vec(object.angles, [0, 0, 0]);
-      const override = object.instanceoverride || {}; const tint = this.vec(override.color || override.colorn || object.color, [1, 1, 1]); const opacity = this.number(override.alpha ?? object.alpha, 1); const rz = (objectAngles[2] || 0) * Math.PI / 180; const cos = Math.cos(rz); const sin = Math.sin(rz);
-      const ortho = this.general.orthogonalprojection || {}; const worldW = Number(ortho.width) || this.canvas.width; const worldH = Number(ortho.height) || this.canvas.height; const fit = this.options.fit === 'contain' ? Math.min(this.canvas.width / worldW, this.canvas.height / worldH) : Math.max(this.canvas.width / worldW, this.canvas.height / worldH);
+      const gl = this.gl; const object = layer.object; const matrix = this.worldMatrix(object); const fitMode = this.effectiveFit();
+      const override = object.instanceoverride || {}; const tint = this.vec(override.color || override.colorn || object.color, [1, 1, 1]); const opacity = this.number(override.alpha ?? object.alpha, 1);
       const data = new Float32Array(layer.particles.length * 48); let offset = 0; const oscillatePosition = layer.operators.get('oscillateposition');
-      const project = (worldX, worldY) => { const sx = (worldX - worldW / 2) * fit + this.canvas.width / 2; const sy = (worldH / 2 - worldY) * fit + this.canvas.height / 2; return [sx / this.canvas.width * 2 - 1, 1 - sy / this.canvas.height * 2]; };
+      const aspect = layer.texture.width && layer.texture.height ? layer.texture.width / layer.texture.height : 1;
       for (const p of layer.particles) {
         let localX = p.x; let localY = p.y;
         if (oscillatePosition) { const f = this.randomBetween(() => p.scaleOsc, this.number(oscillatePosition.frequencymin, 0.3), this.number(oscillatePosition.frequencymax, oscillatePosition.frequencymin ?? 0.8)); const amplitude = this.randomBetween(() => p.scalePos, this.number(oscillatePosition.scalemin, 0), this.number(oscillatePosition.scalemax, oscillatePosition.scalemin ?? 10)); localX += Math.sin(layer.simTime * Math.PI * 2 * f + p.phase) * amplitude; localY += Math.cos(layer.simTime * Math.PI * 2 * f + p.phase2) * amplitude; }
-        const sxLocal = localX * (objectScale[0] || 1); const syLocal = localY * (objectScale[1] || 1); const wx = (origin[0] || 0) + sxLocal * cos - syLocal * sin; const wy = (origin[1] || 0) + sxLocal * sin + syLocal * cos; const center = project(wx, wy);
-        const size = this.particleSize(layer, p); const rx = size * Math.abs(objectScale[0] || 1) * fit * 0.5; const ry = size * Math.abs(objectScale[1] || 1) * fit * 0.5; const aspect = layer.texture.width && layer.texture.height ? layer.texture.width / layer.texture.height : 1; const halfW = rx * (aspect > 1 ? aspect : 1) / (this.canvas.width / 2); const halfH = ry * (aspect < 1 ? 1 / aspect : 1) / (this.canvas.height / 2);
-        const angle = p.rotation; const c = Math.cos(angle); const s = Math.sin(angle); const color = this.particleColor(layer, p); const alpha = this.particleAlpha(layer, p) * opacity; const cr = color[0] * (tint[0] ?? 1); const cg = color[1] * (tint[1] ?? 1); const cb = color[2] * (tint[2] ?? 1);
-        const corner = (dx, dy, u, v) => { const px = center[0] + dx * c * halfW - dy * s * halfH; const py = center[1] + dx * s * halfW + dy * c * halfH; data.set([px, py, u, v, cr, cg, cb, alpha], offset); offset += 8; };
+        const size = this.particleSize(layer, p); const halfX = size * (aspect > 1 ? aspect : 1) * 0.5; const halfY = size * (aspect < 1 ? 1 / aspect : 1) * 0.5;
+        const c = Math.cos(p.rotation); const s = Math.sin(p.rotation); const color = this.particleColor(layer, p); const alpha = this.particleAlpha(layer, p) * opacity; const cr = color[0] * (tint[0] ?? 1); const cg = color[1] * (tint[1] ?? 1); const cb = color[2] * (tint[2] ?? 1);
+        const corner = (dx, dy, u, v) => {
+          const lx = localX + dx * c * halfX - dy * s * halfY; const ly = localY + dx * s * halfX + dy * c * halfY;
+          const world = this.transformPoint(matrix, lx, ly); const projected = this.projectWorld(world[0], world[1], fitMode);
+          data.set([projected[0], projected[1], u, v, cr, cg, cb, alpha], offset); offset += 8;
+        };
         corner(-1, -1, 0, 1); corner(1, -1, 1, 1); corner(-1, 1, 0, 0); corner(-1, 1, 0, 0); corner(1, -1, 1, 1); corner(1, 1, 1, 0);
       }
       if (!offset) return; gl.useProgram(layer.program.program); if (!this.particleBuffer) this.particleBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer); gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, offset), gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 32, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 8); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, layer.texture.texture); gl.uniform1i(layer.program.uTexture, 0); gl.enable(gl.BLEND); if (layer.pass.blending === 'additive') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE); else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLES, 0, offset / 8); gl.disableVertexAttribArray(2);
@@ -749,6 +837,24 @@ void main(){
       }
     }
 
+    drawShapeLayer(layer, time) {
+      const gl = this.gl; const width = this.canvas.width; const height = this.canvas.height;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, width, height); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.depthMask(false);
+      if (!this.vertexBuffer) this.vertexBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(layer.vertices), gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
+      gl.enable(gl.BLEND);
+      for (const effect of layer.effects) {
+        for (const target of effect.fboDefinitions) this.ensureNamedTarget(layer, effect, target.name, width, height);
+        gl.useProgram(effect.program.program); gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
+        // Light-shaft shaders already multiply emitted light by coverage, so
+        // their RGB is premultiplied.  ONE preserves authored intensity while
+        // still compositing over the layers underneath.
+        gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        this.setEffectUniforms(effect, null, width, height, time, layer); gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+      return layer.effects.length;
+    }
+
     drawEffectChainLayer(layer, time) {
       const gl = this.gl; const width = this.canvas.width; const height = this.canvas.height; this.ensureRenderTargets(layer, width, height); const [first, second] = layer.targets; const base = layer.passes[0];
       gl.bindFramebuffer(gl.FRAMEBUFFER, first.framebuffer); gl.viewport(0, 0, width, height); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.disable(gl.BLEND); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
@@ -801,7 +907,7 @@ void main(){
 
     resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2); const w = Math.max(1, Math.round((this.canvas.clientWidth || window.innerWidth) * dpr)); const h = Math.max(1, Math.round((this.canvas.clientHeight || window.innerHeight) * dpr));
-      if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; for (const layer of this.layers) if (Array.isArray(layer.passes)) for (const item of layer.passes) if (item.width && item.height) item.vertices = this.worldVertices(layer.object, item.width, item.height); }
+      if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; for (const layer of this.layers) { if (layer.type === 'shape') layer.vertices = this.worldVertices(layer.object, layer.width, layer.height); else if (Array.isArray(layer.passes)) for (const item of layer.passes) if (item.width && item.height) item.vertices = this.worldVertices(layer.object, item.width, item.height); } }
       if (this.gl) this.gl.viewport(0, 0, w, h);
     }
 
@@ -819,6 +925,7 @@ void main(){
       let completed = 0; const issues = [...(this.prepareIssues || [])];
       for (const layer of this.layers) {
         if (layer.postprocess) { this.drawPostprocessLayer(layer, time); completed += 1 + layer.effects.length; continue; }
+        if (layer.type === 'shape') { this.drawShapeLayer(layer, time); completed += 1 + layer.effects.length; continue; }
         if (layer.effects?.length) { this.drawEffectChainLayer(layer, time); completed += 1 + layer.effects.length; continue; }
         const a = this.vec(layer.object.color, [1, 1, 1]); const alpha = (Number.isFinite(Number(layer.object.alpha)) ? Number(layer.object.alpha) : 1) * (Number.isFinite(Number(layer.object.brightness)) ? Number(layer.object.brightness) : 1);
         for (const item of layer.passes) {
@@ -857,12 +964,12 @@ void main(){
     expectedFrameMs() { return 1000 / Math.max(1, Number(this.options.refreshRate) || 60); }
     pause() { this.paused = true; this.pauseStarted = performance.now(); this.lastDrawnAt = null; this.resetPointerSampling(); cancelAnimationFrame(this.raf); return this.status(); }
     resume() { if (!this.alive || !this.paused) return this.status(); const now = performance.now(); this.started += now - (this.pauseStarted || now); for (const layer of this.particleLayers) layer.lastTime = 0; this.paused = false; this.lastFrame = now; this.lastDrawnAt = null; this.resetPointerSampling(); this.tickAt = now; this.drawnFrames = 0; this.raf = requestAnimationFrame((time) => this.frame(time)); return this.status(); }
-    status() { return { version: '0.6.2', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', fit: this.options.fit || 'contain', ambientBackdrop: Boolean(this.ambientTargets), paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', issues: this.issues || [], lastError: this.lastError }; }
+    status() { return { version: '0.7.0', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', fit: this.options.fit || 'cover', ambientBackdrop: Boolean(this.ambientTargets), paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, shapeLayers: this.layers.filter((layer) => layer.type === 'shape').length, parentedLayers: [...this.transformCache.keys()].filter((object) => object.parent !== undefined && object.parent !== null).length, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', issues: this.issues || [], lastError: this.lastError }; }
     destroy() { this.alive = false; this.detachPointer(); cancelAnimationFrame(this.raf); for (const item of this.videos) { try { item.video.pause(); } catch {} URL.revokeObjectURL(item.url); } for (const p of this.programs.values()) Promise.resolve(p).then((x) => x?.program && this.gl?.deleteProgram(x.program)).catch(() => {}); for (const program of this.effectPrograms) { try { this.gl?.deleteProgram(program.program); } catch {} } for (const target of [...this.renderTargets]) this.deleteRenderTarget(target); for (const t of this.textures.values()) Promise.resolve(t).then((x) => x?.texture && this.gl?.deleteTexture(x.texture)).catch(() => {}); try { if (this.presentProgram) this.gl?.deleteProgram(this.presentProgram.program); if (this.ambientProgram) this.gl?.deleteProgram(this.ambientProgram.program); if (this.effectBuffer) this.gl?.deleteBuffer(this.effectBuffer); if (this.ambientBuffer) this.gl?.deleteBuffer(this.ambientBuffer); if (this.ambientQuadBuffer) this.gl?.deleteBuffer(this.ambientQuadBuffer); if (this.screenBuffer) this.gl?.deleteBuffer(this.screenBuffer); } catch {} this.ambientTargets = null; this.ambientSignature = null; this.ambientProgram = null; this.videos.clear(); this.textures.clear(); this.programs.clear(); this.effectPrograms.clear(); this.layers = []; this.particleLayers = []; }
   }
 
   const previous = window[KEY]; if (previous?.runtime) { try { previous.destroy?.(); } catch {} }
   const runtime = new SceneRuntime();
-  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.6.2-ambient.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
-  return { version: '0.6.2', installed: true, build: '0.6.2-ambient.1' };
+  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.7.0-shape.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
+  return { version: '0.7.0', installed: true, build: '0.7.0-shape.1' };
 }

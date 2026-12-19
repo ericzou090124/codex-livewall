@@ -87,3 +87,22 @@ test('Scene classifier admits only the verified persistent cursorripple graph', 
   const wrongBind = verifiedCursorFiles(); wrongBind['effects/cursorripple/effect.json'].passes[2].bind.pop(); const bind = inspect(pkg(wrongBind)); assert.equal(bind.support, 'experimental'); assert.match(bind.blockers.join(' '), /cursorripple effect pass graph/);
   const small = verifiedCursorFiles(); small['effects/cursorripple/effect.json'].fbos[0].fit = 256; const resized = inspect(pkg(small)); assert.equal(resized.support, 'experimental'); assert.match(resized.blockers.join(' '), /cursorripple effect pass graph/);
 });
+
+function verifiedShapeLightFiles() {
+  return {
+    'scene.json': { general: { orthogonalprojection: { width: 1900, height: 1080 } }, objects: [{ id: 7, name: 'beam', shape: 'quad', effects: [{ file: 'effects/lightshafts/effect.json', visible: true, passes: [{ combos: { DIRECTDRAW: 1, RAYMODE: 2, RENDERING: 1, RAYCORNER: 1 } }] }] }] },
+    'effects/lightshafts/effect.json': { replacementkey: 'lightshafts', passes: [{ material: 'materials/effects/lightshafts.json' }] },
+    'materials/effects/lightshafts.json': { passes: [{ shader: 'effects/lightshafts' }] },
+    'shaders/effects/lightshafts.vert': '// [COMBO] {"combo":"RAYMODE","default":0}\n// [COMBO] {"combo":"RENDERING","default":0}\n// [COMBO] {"combo":"RAYCORNER","default":0}\nattribute vec3 a_Position; void main(){gl_Position=vec4(a_Position,1.0);}',
+    'shaders/effects/lightshafts.frag': '// [COMBO] {"combo":"BLENDMODE","default":31}\n// [COMBO] {"combo":"WRITEALPHA","default":0}\n// [COMBO] {"combo":"MASK","default":0}\nuniform sampler2D g_Texture1; // {"default":"util/noise"}\nvoid main(){gl_FragColor=vec4(1.0);}',
+  };
+}
+
+test('Scene classifier admits direct-draw quad light shafts, parent-safe visibility defaults, and rejects other shapes', () => {
+  const native = inspect(pkg(verifiedShapeLightFiles())); assert.equal(native.support, 'native', native.blockers.join(' ; ')); assert.equal(native.playable, true); assert.equal(native.features.shapes, 1); assert.equal(native.features.other, 0); assert.equal(native.features.verifiedEffectPasses, 1);
+  const linear = verifiedShapeLightFiles(); linear['scene.json'].objects[0].effects[0].passes[0].combos = { DIRECTDRAW: 1, RENDERING: 1 }; const linearResult = inspect(pkg(linear)); assert.equal(linearResult.support, 'native', linearResult.blockers.join(' ; '));
+  const badCorner = verifiedShapeLightFiles(); badCorner['scene.json'].objects[0].effects[0].passes[0].combos.RAYCORNER = 0; const rejected = inspect(pkg(badCorner)); assert.equal(rejected.playable, false); assert.match(rejected.blockers.join(' '), /lightshafts uses an unverified shader configuration/);
+  const hidden = verifiedShapeLightFiles(); hidden['scene.json'].objects.push({ id: 9, text: 'disabled by default', visible: { user: 'show', value: false } }); assert.equal(inspect(pkg(hidden)).support, 'native');
+  const shown = verifiedShapeLightFiles(); shown['scene.json'].objects.push({ id: 9, text: 'enabled by default', visible: { user: 'show', value: true } }); assert.match(inspect(pkg(shown)).blockers.join(' '), /1 text layer/);
+  const unsupported = verifiedShapeLightFiles(); unsupported['scene.json'].objects[0].shape = 'sphere'; assert.equal(inspect(pkg(unsupported)).support, 'unsupported');
+});

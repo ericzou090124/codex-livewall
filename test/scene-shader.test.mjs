@@ -63,3 +63,23 @@ void main(){ v_TexCoord[0]=a_TexCoord; const int taps=4; float total=0.0; for(in
   const compiled = compiler.compilePair(source, 'void main(){}', { combos: {} }); assert.equal(compiled.ok, true, compiled.error);
   assert.match(compiled.vertex, /v_TexCoord\[4\]/); assert.match(compiled.vertex, /const int taps=4;/); assert.match(compiled.vertex, /for \(int i=0;i<taps;\+\+i\)/); assert.match(compiled.vertex, /v_TexCoord\[0\]/); assert.match(compiled.vertex, /total \+= 1\.0/);
 });
+
+test('Scene shader translator maps HLSL atan2 and resolves RGBA format combos without eval', () => {
+  const source = `// [COMBO] {"combo":"RAYMODE","default":2}
+attribute vec3 a_Position; void main(){ float a = atan2(a_Position.y, a_Position.x); gl_Position = vec4(a); }`;
+  const fragment = `// [COMBO] {"combo":"RENDERING","default":1}
+uniform sampler2D g_Texture2; // {"formatcombo":true,"default":"gradient/example"}
+void main(){
+#if TEX2FORMAT == FORMAT_R8 || TEX2FORMAT == FORMAT_RG88
+  vec3 c = texture(g_Texture2, vec2(0.5)).rrr;
+#else
+  vec3 c = texture(g_Texture2, vec2(0.5)).rgb;
+#endif
+  gl_FragColor = vec4(c, 1.0);
+}`;
+  const combos = compiler.resolveCombos(source, fragment, { textures: [null, null, 'gradient/example'] }, {});
+  assert.equal(combos.TEX2FORMAT, 4);
+  const result = compiler.compilePair(source, fragment, { combos }); assert.equal(result.ok, true, result.error);
+  assert.match(result.vertex, /float a = atan\(a_Position\.y, a_Position\.x\)/); assert.doesNotMatch(result.vertex, /atan2/);
+  assert.match(result.fragment, /\.rgb;/); assert.doesNotMatch(result.fragment, /TEX2FORMAT == FORMAT_R8/);
+});

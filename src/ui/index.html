@@ -11,7 +11,7 @@
   <div class="ambient a1"></div><div class="ambient a2"></div>
   <header class="topbar">
     <div class="brand"><div class="mark"><span></span></div><div><strong>Codex LiveWall</strong><small>原生高帧率动态壁纸引擎 · Video / Scene / Web</small></div></div>
-    <div class="top-status"><span id="connDot" class="dot"></span><span id="connText">正在连接…</span><span class="version" id="version">v0.6.2</span></div>
+    <div class="top-status"><span id="connDot" class="dot"></span><span id="connText">正在连接…</span><span class="version" id="version">v0.7.0</span></div>
   </header>
 
   <main>
@@ -47,7 +47,7 @@
           <div class="panel-head"><div><span class="kicker">PLAYBACK</span><h2>轮换设置</h2></div><span class="save-hint" id="saveHint">自动保存</span></div>
           <div class="field"><label for="intervalInput">切换间隔</label><div class="input-unit"><input id="intervalInput" type="number" min="5" max="86400" step="5"><span>秒</span></div><small>默认 300 秒，即每 5 分钟自动切换。</small></div>
           <div class="field"><label>选择方式</label><div class="choice-grid"><button data-order="random" class="choice"><b>随机</b><small>避开当前壁纸</small></button><button data-order="sequential" class="choice"><b>顺序</b><small>按列表依次播放</small></button></div></div>
-          <div class="field"><label>壁纸适应</label><div class="choice-grid"><button data-fit="contain" class="choice"><b>智能适应</b><small>异形比例完整人物＋模糊延展</small></button><button data-fit="cover" class="choice"><b>铺满裁剪</b><small>填满屏幕，裁掉超出部分</small></button></div><small>竖屏壁纸放在横屏时保留完整人物，并用同一张图的模糊延展填满两侧；比例正常的电脑 Scene 自动原生铺满，不加背景。</small></div>
+          <div class="field"><label>壁纸适应</label><div class="choice-grid"><button data-fit="cover" class="choice"><b>铺满整个界面</b><small>默认填满窗口，裁掉超出的边缘</small></button><button data-fit="contain" class="choice"><b>完整适应</b><small>可选：保留完整画面，异形比例 Scene 使用模糊延展</small></button></div><small>默认对所有 Video、Scene 与 Web 壁纸使用等比铺满，窗口边缘不再出现黑框；选择“完整适应”可保留完整竖屏人物，但可能出现留白或需要延展填充。</small></div>
           <div class="field switch-row"><div><label for="customToggle">使用自定义列表</label><small>关闭时自动纳入以后新增的全部原生可播壁纸</small></div><label class="switch"><input id="customToggle" type="checkbox"><i></i></label></div>
           <div class="field range-row"><div><label for="fadeInput">切换淡化</label><output id="fadeOutput">1200 ms</output></div><input id="fadeInput" type="range" min="250" max="5000" step="50"></div>
           <div class="field range-row"><div><label for="scrimInput">玻璃模式背景压暗</label><output id="scrimOutput">82%</output></div><input id="scrimInput" type="range" min="20" max="100" step="1"></div>

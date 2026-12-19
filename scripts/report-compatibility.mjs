@@ -13,7 +13,7 @@ const row = (cells) => `| ${cells.map((cell) => String(cell).replace(/\|/g, '\\|
 const header = (labels) => [row(labels), row(labels.map(() => '---'))];
 
 const lines = [
-  '# Codex LiveWall v0.6.2 兼容性矩阵',
+  '# Codex LiveWall v0.7.0 兼容性矩阵',
   '',
   '> 由 `node scripts/report-compatibility.mjs` 从本机只读扫描生成；不会上传或修改工坊文件。原生项目才进入选择、轮换与预热。实验性项目保留在库中用于透明诊断，不执行近似回退。',
   '',
@@ -38,7 +38,7 @@ const lines = [
   ...header(['Workshop ID', '标题', '后端状态', '质量路径', '能力/缺口']),
   ...byType('scene').map((item) => {
     if (item.support === 'native') {
-      const features = item.features || {}; const effectPath = features.effects ? `实时效果链 ${features.verifiedEffectPasses} pass / ${features.verifiedFramebuffers || 0} FBO` : '基础图层 / CPU 精灵粒子';
+      const features = item.features || {}; const effectPath = `${features.effects ? `实时效果链 ${features.verifiedEffectPasses} pass / ${features.verifiedFramebuffers || 0} FBO` : '基础图层 / CPU 精灵粒子'}${features.shapes ? ` + ${features.shapes} shape:quad DIRECTDRAW` : ''}`;
       return row([item.id, clean(item.title), 'native', `${effectPath}（native-realtime）`, '—']);
     }
     const blockers = (item.blockers || []).map(clean).join('；'); return row([item.id, clean(item.title), item.support, item.support === 'experimental' ? 'experimental，默认禁用' : 'none', blockers]);
@@ -55,6 +55,13 @@ const lines = [
   '| --- | --- | --- |',
   '| 3656628849 | `cursorripple` 3 pass（apply force → simulate → combine，双 512×327 持久反馈目标）→ `godrays` 5 pass；官方 Codex 渲染器实时 WebGL2 | 约 215–240 回调 FPS，8 个效果 pass，`issues=[]`；静置时两个反馈目标全零；指针路径后 `_rt_EightBuffer2` 从零升到 111,011 个非零字节、52,992 个非零像素（峰值 234/255），180 ms 后仍有 144,116 个非零字节、74,986 个非零像素；静止点击脉冲也产生非零力场；画布截图可见脸部/眼睛周围的折射水波，释放后自然衰减 |',
   '',
+  '## v0.7.0 shape:quad / 父子变换实机证据',
+  '',
+  '| Workshop ID | 本轮验证路径 | 观察 |',
+  '| --- | --- | --- |',
+  '| 3674480971 | `lightshafts` DIRECTDRAW + RAYCORNER=1 / RAYMODE=2 / RENDERING=1，独立 RGBA 渐变映射与白噪声 | 官方 Codex WebGL2：2561×1599 真实 rAF 240 FPS、0 dropped、`issues=[]`；独立光束贡献 4,366 像素、其中 2,833 像素随时间变化；1280×720 / 1600×900 / 1920×1080 三个输出均读回动态差分；截图核对 |',
+  '| 3489495115 | `lightshafts` DIRECTDRAW + RAYMODE=0 / RENDERING=1；9 图像层、5 粒子层、14 个 parent 子层经世界矩阵变换 | 官方 Codex WebGL2：2561×1599 真实 rAF 240 FPS、0 dropped、`issues=[]`；光束贡献 661,545 像素、600,426 像素随时间变化；1280×720、1600×900、1920×1080、960×720、720×1280 五种分辨率均读回动态差分；父子矩阵与截图核对 |',
+  '',
   '## v0.4.0 原生 Scene 证据摘要',
   '',
   '| Workshop ID | 本轮验证路径 | 观察 |',
@@ -66,7 +73,7 @@ const lines = [
   '',
   '读回像素只证明实时输出确实随时间变化及调用吞吐；不等于显示器刷新率，也不替代与 Wallpaper Engine 的逐像素视觉回归。当前矩阵只把已实机检查的效果组合计为 native；未知组合与其余缺口继续显式禁用。',
   '',
-  '## 仍未支持（40 项 experimental 的主要原因）',
+  `## 仍未支持（${library.counts.experimental} 项 experimental 的主要原因）`,
   '',
   '- 文字 / 字体原生排版、SceneScript、animationlayers / 骨骼动画、rope / ropetrail / spritetrail 与音频反应；依赖这些能力的 Scene 不会因为其他效果可运行而放行。',
   '- `cursorripple` 只放行本机 3656628849 的重复验证配置：`PERSPECTIVE=1`、`REFLECTION=1`、`SHADING=0`、`MASK=0` 与精确双反馈图绑定；带碰撞遮罩、着色或其它透视参数的变体仍为 experimental。',
