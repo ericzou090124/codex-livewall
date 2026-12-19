@@ -13,6 +13,12 @@
 - 每个图集先在初始化阶段同步解码首图集，后续图集在绘制帧内以自适应时间片预取，并允许在最后一个短图集播放时提前准备循环回绕的下一个图集。CPU 侧只保留当前/预取/短图集所需的少量大缓冲并循环复用；如果预取尚未完成，切帧会同步解码兜底而不会显示错误帧或整张图集。
 - 预取状态与诊断计数保留在纹理对象内部；`destroy`/缓存淘汰释放纹理引用后，大块 CPU 缓冲可被回收。该路径不改变 Scene、Video、Web 的准入数量，也不引入其他壁纸软件运行时。
 
+## v0.12.0 切换缓存保护与隐藏态 Web 延迟
+
+- `protectedCacheIds(runtime, extra)` 不再自动并入 `state.plannedNextId`。稳态轮询和状态快照显式保护下一条；实际切换/回退只保护旧舞台拥有者与传入的 incoming。这样手动点播或回退时的旧规划不会与旧活动 Video、新壁纸形成三份不可淘汰缓存。
+- `deliverWeb` 通过 `document.hidden === true` 在创建外部节点前、以及等待隔离 iframe target 失败时检查宿主可见性。隐藏时抛出带 `deferred` 标记的控制流错误，调用方保留请求并在后续 tick 重试，不调用 `markFailed`/`circuit.open`，也不累计熔断次数。真实可见但 target 始终不出现的错误仍走原有媒体失败路径。
+- 限制：当前 Codex 进程在一次后续重启后不再向 `Target.getTargets` 暴露 sandbox/blob iframe target；可见 Web 重挂仍需恢复宿主隔离 target 后才能实机复验，本提交不把单元测试当作可见 Web 通过证据。
+
 ## v0.11.0 缓存保护修正
 
 - CacheGovernor 的 protected 集合只包含舞台拥有者（活跃 Video 或外部 Scene/Web）、下一条与控制器显式临时保护项。

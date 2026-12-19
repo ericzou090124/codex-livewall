@@ -51,3 +51,27 @@ test('a dormant Video is evicted when an active Scene pushes the hard cache budg
   const plan = await service.enforceCacheBudget(service.lastRuntime); assert.equal(plan.fits, true); assert.equal(plan.pressure, 'normal'); assert.equal(service.delivered.has('video-large'), false); assert.equal(service.delivered.has('scene-large'), true); assert.ok(calls.some((line) => line.includes('discard("video-large")'))); assert.ok(plan.totalBytes <= 512 * 1024 * 1024);
   fs.rmSync(directory, { recursive: true, force: true });
 });
+
+test('a stale planned-next entry is evictable during a manual switch so outgoing Video plus incoming Scene stays within 512 MiB', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clw-cache-switch-')); const config = normalizeConfig({ cacheBudgetMB: 512, deliveryPaceMs: 0 }); const calls = [];
+  const service = new LiveWallService({ configStore: { value: config, reload: () => config }, paths: { root: directory, state: path.join(directory, 'state.json'), log: path.join(directory, 'service.log') }, log: () => {} });
+  service.connection = { closed: false, async evaluate(expression) { calls.push(expression); return true; } };
+  const oldVideo = { type: 'video', bytes: 450_373_537, lastUsed: 1 }; const stalePlannedVideo = { type: 'video', bytes: 79_257_213, lastUsed: 2 }; const incomingSceneBytes = 22_343_043;
+  service.delivered.set('old-video', oldVideo); service.delivered.set('stale-planned-video', stalePlannedVideo); service.state.plannedNextId = 'stale-planned-video';
+  const runtime = { activeId: 'old-video', dormantId: 'old-video', cacheIds: ['old-video', 'stale-planned-video'] }; service.lastRuntime = runtime;
+  const protectedDuringSwitch = new Set(service.protectedCacheIds(runtime, ['old-video', 'incoming-scene'])); assert.equal(protectedDuringSwitch.has('stale-planned-video'), false); assert.equal(protectedDuringSwitch.has('old-video'), true); assert.equal(protectedDuringSwitch.has('incoming-scene'), true);
+  const allowed = await service.ensureCacheRoom(incomingSceneBytes, { runtime, protect: ['old-video', 'incoming-scene'], allowProtectedOverBudget: true, label: 'incoming-scene' });
+  assert.equal(allowed, true); assert.equal(service.delivered.has('stale-planned-video'), false); assert.equal(service.delivered.has('old-video'), true); assert.ok(calls.some((line) => line.includes('discard("stale-planned-video")')));
+  service.delivered.set('incoming-scene', { type: 'scene', bytes: incomingSceneBytes, lastUsed: 3 });
+  const total = service.cacheEntries().reduce((sum, entry) => sum + entry.bytes, 0); assert.ok(total <= 512 * 1024 * 1024, `${total} > 512 MiB`); assert.equal(total, oldVideo.bytes + incomingSceneBytes);
+  fs.rmSync(directory, { recursive: true, force: true });
+});
+
+test('Web delivery is deferred without opening a media circuit while the Codex renderer is hidden', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clw-web-hidden-')); const config = normalizeConfig({ cacheBudgetMB: 512, deliveryPaceMs: 0 }); const calls = [];
+  const service = new LiveWallService({ configStore: { value: config, reload: () => config }, paths: { root: directory, state: path.join(directory, 'state.json'), log: path.join(directory, 'service.log') }, log: () => {} });
+  service.connection = { closed: false, async evaluate(expression) { calls.push(expression); return expression === 'document.hidden === true'; }, send() { throw new Error('must not create an OOPIF while hidden'); } };
+  await assert.rejects(() => service.deliverWeb({ id: 'web-hidden', title: 'Hidden Web', type: 'web' }), (error) => error.deferred === true && /hidden/.test(error.message));
+  assert.deepEqual(calls, ['document.hidden === true']); assert.equal(service.delivered.size, 0); assert.equal(service.governanceStats.circuitOpenings, 0); assert.equal(service.circuit.isOpen('web-hidden'), false);
+  fs.rmSync(directory, { recursive: true, force: true });
+});

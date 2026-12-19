@@ -80,6 +80,10 @@ export class LiveWallService {
 
   getItem(id) { return this.library.items.find((item) => item.id === String(id)); }
 
+  async rendererHidden() {
+    try { return (await this.connection.evaluate('document.hidden === true')) === true; } catch { return true; }
+  }
+
   candidates(config = this.configStore.value) {
     const playable = new Map(this.library.items.filter((item) => item.playable).map((item) => [item.id, item]));
     const now = Date.now();
@@ -278,12 +282,13 @@ export class LiveWallService {
 
   async deliverWeb(item) {
     const id = item.id; if (this.delivered.has(id)) { const existing = this.delivered.get(id); existing.lastUsed = Date.now(); return existing; } const started = Date.now();
+    if (await this.rendererHidden()) { const error = new Error('Isolated Web renderer deferred while Codex is hidden'); error.deferred = true; throw error; }
     const prepared = prepareWebPackage(item); let sessionId = null; let realUrl = null;
     try {
       const parent = await this.connection.evaluate(`(()=>{const api=window.__CODEX_LIVEWALL__;api.createExternal(${JSON.stringify(id)},'web');const node=api.externalNode(${JSON.stringify(id)});const blank=URL.createObjectURL(new Blob(['<!doctype html><meta charset="utf-8"><title>LiveWall Web loading</title>'],{type:'text/html'}));const real=URL.createObjectURL(new Blob([${JSON.stringify(prepared.html)}],{type:'text/html'}));window.__LIVEWALL_WEB_URLS__=window.__LIVEWALL_WEB_URLS__||{};window.__LIVEWALL_WEB_URLS__[${JSON.stringify(id)}]={blank,real};node.src=blank;return {blank,real}})()`, { timeoutMs: 30000 });
       realUrl = parent.real; let frame = null;
       for (let attempt = 0; attempt < 100 && !frame; attempt += 1) { const targets = (await this.connection.send('Target.getTargets')).targetInfos; frame = targets.find((target) => target.type === 'iframe' && target.url === parent.blank); if (!frame) await sleep(40); }
-      if (!frame) throw new Error('Isolated Web renderer did not start');
+      if (!frame) { if (await this.rendererHidden()) { const error = new Error('Isolated Web renderer deferred while Codex is hidden'); error.deferred = true; throw error; } throw new Error('Isolated Web renderer did not start'); }
       const attached = await this.connection.send('Target.attachToTarget', { targetId: frame.targetId, flatten: true }); sessionId = attached.sessionId;
       const record = { id, targetId: frame.targetId, sessionId, projectDir: prepared.projectDir, errors: [], consoleErrors: [], requests: [], scriptCount: prepared.scripts.length }; this.webSessions.set(sessionId, record);
       await this.connection.sendSession('Runtime.enable', {}, sessionId); await this.connection.sendSession('Fetch.enable', { patterns: [{ urlPattern: WEB_ASSET_ORIGIN + '*', requestStage: 'Request' }] }, sessionId);
@@ -376,7 +381,11 @@ export class LiveWallService {
     // otherwise a large Scene plus a large dormant Video can exceed the hard
     // 512 MiB cache budget indefinitely.  The dormant Video can be re-buffered.
     const dormant = this.external ? null : runtime?.dormantId;
-    return [runtime?.activeId, dormant, this.external?.id, this.state.plannedNextId, ...extra].filter(Boolean).map(String);
+    // The planned next item is protected only by callers that explicitly
+    // pass it. During a manual/fallback switch the old plan must not pin a
+    // third large entry alongside the outgoing active item and the incoming
+    // wallpaper, otherwise a transient three-way overlap can exceed budget.
+    return [runtime?.activeId, dormant, this.external?.id, ...extra].filter(Boolean).map(String);
   }
 
   async evictDelivered(id) {
@@ -488,7 +497,7 @@ export class LiveWallService {
           if (item.type === 'video') { runtime = await this.connection.evaluate(`window.__CODEX_LIVEWALL__.play(${JSON.stringify(desired)},{durationMs:0,reason:'initial'})`, { timeoutMs: 60000 }); this.videoRuntime = runtime; }
           else runtime = await this.activateExternal(item, { durationMs: 0, reason: 'initial' });
           this.recordSwitch(desired, 'initial', runtime.measuredFps || null);
-        } catch (error) { this.markFailed(desired, String(error?.message || error)); if (this.state.currentId === desired) this.state.currentId = null; this.saveState(); }
+        } catch (error) { if (error?.deferred) { this.log(`Web mount deferred: ${String(error.message || error)}`); return; } this.markFailed(desired, String(error?.message || error)); if (this.state.currentId === desired) this.state.currentId = null; this.saveState(); }
         return;
       }
       if (runtime.activeId !== this.state.currentId) { this.state.currentId = runtime.activeId; if (!this.state.lastSwitchAt) this.state.lastSwitchAt = Date.now(); this.saveState(); }
@@ -501,7 +510,7 @@ export class LiveWallService {
       if (due && !desired) { this.state.requestNext = false; this.state.requestPlayId = null; this.state.lastSwitchAt = Date.now(); this.saveState(); return; }
       if (desired && desired === runtime.activeId && this.state.requestPlayId) {
         const item = this.getItem(desired);
-        try { if (item.type === 'video') { runtime = await this.connection.evaluate(`window.__CODEX_LIVEWALL__.play(${JSON.stringify(desired)},{durationMs:${config.crossfadeMs},reason:'replay'})`, { timeoutMs: 60000 }); this.videoRuntime = runtime; } else runtime = await this.activateExternal(item, { durationMs: config.crossfadeMs, reason: 'replay' }); this.recordSwitch(desired, 'replay', runtime.measuredFps || null); } catch (error) { this.state.requestPlayId = null; this.markFailed(desired, String(error?.message || error)); this.saveState(); }
+        try { if (item.type === 'video') { runtime = await this.connection.evaluate(`window.__CODEX_LIVEWALL__.play(${JSON.stringify(desired)},{durationMs:${config.crossfadeMs},reason:'replay'})`, { timeoutMs: 60000 }); this.videoRuntime = runtime; } else runtime = await this.activateExternal(item, { durationMs: config.crossfadeMs, reason: 'replay' }); this.recordSwitch(desired, 'replay', runtime.measuredFps || null); } catch (error) { if (error?.deferred) { this.log(`Web replay deferred: ${String(error.message || error)}`); return; } this.state.requestPlayId = null; this.markFailed(desired, String(error?.message || error)); this.saveState(); }
         return;
       }
       if (desired && desired !== runtime.activeId) {
@@ -521,14 +530,14 @@ export class LiveWallService {
           this.recordSwitch(desired, reason, runtime.measuredFps || null);
           if (!config.warmAllVideos) await this.evictExcept([desired], this.videoRuntime);
           return;
-        } catch (error) { this.state.requestNext = false; this.state.requestPlayId = null; this.markFailed(desired, String(error?.message || error)); this.saveState(); return; }
+        } catch (error) { if (error?.deferred) { this.log(`Web switch deferred: ${String(error.message || error)}`); return; } this.state.requestNext = false; this.state.requestPlayId = null; this.markFailed(desired, String(error?.message || error)); this.saveState(); return; }
       }
 
       const next = planned || this.chooseNext(config, runtime.activeId);
       if (next && this.state.plannedNextId !== next) { this.state.plannedNextId = next; this.saveState(); }
       const nextItem = next ? this.getItem(next) : null;
       if (next && nextItem?.type !== 'video' && nextItem?.type !== 'web' && !this.delivered.has(next)) { if (!(await this.ensureCacheRoom(Number(nextItem.bytes) || 0, { runtime, protect: [next], label: next }))) return; try { await this.deliver(next); } catch (error) { this.markFailed(next, String(error?.message || error)); } return; }
-      if (next && nextItem?.type === 'web' && !this.delivered.has(next) && !this.external?.id) { if (!(await this.ensureCacheRoom(Number(nextItem.bytes) || 0, { runtime, protect: [next], label: next }))) return; try { await this.deliver(next); } catch (error) { this.markFailed(next, String(error?.message || error)); } return; }
+      if (next && nextItem?.type === 'web' && !this.delivered.has(next) && !this.external?.id) { if (await this.rendererHidden()) return; if (!(await this.ensureCacheRoom(Number(nextItem.bytes) || 0, { runtime, protect: [next], label: next }))) return; try { await this.deliver(next); } catch (error) { if (error?.deferred) { this.log(`Web prefetch deferred: ${String(error.message || error)}`); return; } this.markFailed(next, String(error?.message || error)); } return; }
       const cached = new Set((this.videoRuntime?.cacheIds) || []);
       const backgroundLimit = Math.min(RESOURCE_LIMITS.backgroundPrefetchBytes, Number(config.prefetchMaxMB) * MIB);
       const nextNeedsWarm = next && nextItem?.type === 'video' && !cached.has(next) && !this.delivered.has(next) && Number(nextItem.bytes) <= backgroundLimit && (config.warmAllVideos || nextItem.megabytes <= Number(config.prefetchMaxMB));
@@ -573,7 +582,7 @@ export class LiveWallService {
     const config = this.configStore.value; const runtime = this.lastRuntime; const planned = this.state.plannedNextId && this.candidates(config).some((item) => item.id === this.state.plannedNextId) ? this.state.plannedNextId : null; const nextId = config.enabled ? planned || this.chooseNext(config, runtime?.activeId || this.state.currentId) : null;
     const playable = this.library.items.filter((item) => item.playable); const cacheIds = runtime?.cacheIds || []; let cacheBytes = 0; for (const id of cacheIds) cacheBytes += Number(this.delivered.get(id)?.bytes) || this.getItem(id)?.bytes || 0; for (const [id, record] of this.delivered) if (record.type === 'scene' && !cacheIds.includes(id)) cacheBytes += Number(record.bytes) || 0;
     const cachedCount = playable.filter((item) => cacheIds.includes(item.id) || this.external?.id === item.id || this.delivered.has(item.id) && (item.type === 'scene' || item.type === 'web')).length;
-    const cachePlan = this.cacheGovernor.snapshot(this.cacheEntries(), { protectedIds: this.protectedCacheIds(runtime) });
+    const cachePlan = this.cacheGovernor.snapshot(this.cacheEntries(), { protectedIds: this.protectedCacheIds(runtime, [this.state.plannedNextId]) });
     return {
       app: 'codex-livewall', version: VERSION, pid: process.pid, startedAt: this.startedAt, tickAt: this.lastTickAt,
       connection: this.connectionState, connectionError: this.connectionError, cdpPort: config.cdpPort, config, state: this.state, runtime, nextId,
