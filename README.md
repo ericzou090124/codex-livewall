@@ -2,7 +2,15 @@
 
 原生高帧率动态壁纸引擎，为 Windows 版 Codex Desktop 提供 **Video、Scene、Web** 三类 Wallpaper Engine 壁纸。它直接播放原始视频、用自有 WebGL2 运行时绘制基础 Scene、在隔离 Chromium 中实时运行原始 Web 项目；不修改官方 Codex 安装包，不依赖其他换肤软件。
 
-当前版本 **0.6.1**。本版修复竖屏 Scene 在横屏上被 `cover` 截掉头顶的问题，并修复 `cursorripple` 在 240 Hz 渲染下持续移动鼠标却几乎没有反馈的问题；Video、Native Glass、统一调度与 v0.6.0 能力保持兼容。
+当前版本 **0.6.2**。本版在 v0.6.1 基础上把竖屏 Scene 的留白改成同图模糊延展，完整保留人物并填满整个界面；正常比例的电脑 Scene 仍直接原生铺满。另已复验 Scene 指针运动到持久力场的实时反馈。
+
+## v0.6.2 智能填满与 Scene 指针复验
+
+- 默认 `contain` 现在是智能适应：只有源场景与画布方向明显不匹配、按原比例铺满会截掉主体的竖屏/异形比例，才把完整前景按原比例居中，并用同一 Scene 纹理做低分辨率可分离高斯模糊、轻微压暗后铺满两侧。前景左右边缘做约 5.5% UV 羽化，让完整人物自然融入同图延展背景，不裁头、不拉伸，也不留下灰栏。
+- 正常的横屏 Scene 放在横屏上仍走原生全屏投影，不启用模糊背景、不额外羽化；显式“铺满裁剪”仍可直接选择。
+- 修复 Scene 初始化时在 canvas 还是默认 300×150 就计算顶点、随后才 resize 的问题。现在先按真实设备像素尺寸 resize，再计算图像投影；窗口尺寸变化时同步重算图层顶点。3032020481 的完整竖屏前景在 1977×1262 画布上 NDC 半宽为 0.359，保持原始 2160×3840 比例。
+- 指针自检使用正常横屏 Scene 3656628849：`effectiveFit=cover`、`ambientBackdrop=false`。单次 pointermove 后首个非零持久力场在 **16 ms** 内读回；连续轨迹约 1.33 秒内指针 tick 增加79次（约59.3 Hz），渲染回调保持456–472 FPS，力场强度从2.93M持续升到29.66M，`_rt_EightBuffer2` 最终167,424个像素全部非零；停止后仍见扩散水波，截图确认脸部、头发和手部周围整张 Scene 都有实时折射。
+- 25项系统/发布包自动化测试通过；本版 Release 含自包含 ZIP、SHA256、兼容矩阵、变更日志与面板截图。
 
 ## v0.6.1 适应屏幕与指针灵敏度修复
 
@@ -39,7 +47,7 @@
 
 ## 下载与安装
 
-1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.6.1-win-x64.zip** 与同名 .sha256 文件。旧的 v0.6.0/v0.5.0/v0.4.0/v0.3.0/v0.2.0 资产保留；Release 是普通用户的下载入口。
+1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.6.2-win-x64.zip** 与同名 .sha256 文件。旧的 v0.6.1/v0.6.0/v0.5.0/v0.4.0/v0.3.0/v0.2.0 资产保留；Release 是普通用户的下载入口。
 2. 校验 ZIP 的 SHA-256。
 3. 解压后双击 **Start.cmd**。ZIP 内置官方 Node.js 22.23.1，无需 npm 或管理员权限。
 4. 如希望普通桌面/开始菜单 Codex 图标也启动带背景的受管会话，可显式双击 **Install.cmd**。它会备份当前用户原快捷方式、提取官方 Codex 图标并重写桌面 `ChatGPT.lnk`、桌面与 Startup 的 `Codex LiveWall.lnk`、用户开始菜单 `Codex.lnk`；这一步不会在下载或解压时自动发生。
@@ -106,7 +114,7 @@
 
 使用系统 Node 22+ 做单元测试；交付包内置 Node 22.23.1。构建脚本为 scripts/build-release.ps1，默认读取 dist/.node-cache 中的官方 Node ZIP 并校验其 SHA-256。安装或升级后运行 `scripts\install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 更新当前用户的图标和守卫；原桌面 ChatGPT 快捷方式保存在 `%LOCALAPPDATA%\CodexLiveWall\backups`。
 
-测试覆盖配置校验与持久化及 v1→v2 适应模式迁移、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数语法与无动态求值、已验证 pass 图白名单与 cursorripple 反馈图绑定、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.6.1 共 25 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
+测试覆盖配置校验与持久化及 v1→v2 适应模式迁移、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数语法与无动态求值、已验证 pass 图白名单与 cursorripple 反馈图绑定、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.6.2 共 25 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
 
 ## 研究与独立实现
 

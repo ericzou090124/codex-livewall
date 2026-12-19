@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.2 — 2026-12-19
+
+### Added
+
+- Smart complete-screen fit for strongly mismatched Scene orientations: the original portrait/landscape layer remains fully visible at its correct aspect ratio, while the same Scene texture supplies a cached, separable Gaussian ambient extension that fills the uncovered sides. A 5.5% UV edge feather blends the complete foreground into the extension without cropping or stretching.
+- Projection now uses the final device-pixel canvas size before preparing layers, and layer vertices are recomputed on resize. This fixes the initial 300×150 projection bias; 3032020481 now renders at its true 2160×3840 aspect ratio on 1977×1262.
+- Normal same-orientation desktop Scenes bypass the ambient layer and feather completely, use native full-screen projection and keep their Scene effects focused.
+
+### Pointer scene verification
+
+- On 3656628849, effective fit was `cover` with `ambientBackdrop=false`. A single pointer move produced a nonzero persistent force field within 16 ms readback latency.
+- During a ~1.33 s continuous path, pointer ticks advanced 79 times (~59.3 Hz) while rendered callbacks stayed at 456–472 FPS. Force sum rose from a residual 2.93M to 29.66M and all 167,424 pixels of `_rt_EightBuffer2` became nonzero; canvas capture shows refraction across the face, hair and hands.
+- 25 automated tests pass with system Node and the packaged Node.js 22.23.1. Public v0.6.2 archive is re-downloaded and checked against local, checksum and GitHub digest.
+
+### Compatibility
+
+- Video, Web, Native Glass, 300-second random/sequential rotation, custom playlists, full warmup, cursorripple's verified 60 Hz feedback cadence, launcher/guard and opt-in shortcut installation remain unchanged.
+- Config schema remains 2 and existing v0.6.1 `contain`/`cover` choices are preserved. Public v0.2.0–v0.6.1 tags and releases remain unchanged.
+
 ## 0.6.1 — 2026-12-19
 
 ### Fixed

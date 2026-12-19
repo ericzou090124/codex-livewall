@@ -171,6 +171,7 @@ export function installSceneRuntime(createShaderCompiler) {
       this.lastDrawnAt = null; this.frameDelta = 0;
       this.pointer = { x: 0.5, y: 0.5, lastX: 0.5, lastY: 0.5, held: false, pressed: false };
       this.pointerListeners = null;
+      this.ambientSource = null; this.ambientTargets = null; this.ambientSignature = null; this.ambientProgram = null; this.ambientBuffer = null;
     }
 
     entry(name) { return this.pkg.entries.get(name) || null; }
@@ -187,8 +188,8 @@ export function installSceneRuntime(createShaderCompiler) {
         dxt: this.gl.getExtension('WEBGL_compressed_texture_s3tc'),
         lossless: this.gl.getExtension('EXT_texture_compression_bptc'),
       };
-      await this.prepareLayers();
       this.resize();
+      await this.prepareLayers();
       this.alive = true; this.paused = Boolean(this.options.startPaused); this.started = performance.now(); this.lastFrame = this.started; this.tickAt = this.started;
       this.attachPointer();
       this.draw(0);
@@ -289,10 +290,59 @@ export function installSceneRuntime(createShaderCompiler) {
     buildBaseProgram(kind) {
       const gl = this.gl;
       const vs = this.compile(gl.VERTEX_SHADER, `#version 300 es\nprecision highp float; in vec2 aPos; in vec2 aUv; out vec2 vUv; void main(){vUv=aUv;gl_Position=vec4(aPos,0.0,1.0);}`);
-      const fs = this.compile(gl.FRAGMENT_SHADER, `#version 300 es\nprecision highp float; uniform sampler2D uTexture; uniform vec4 uColor; uniform float uAlpha; in vec2 vUv; out vec4 color; void main(){vec4 c=texture(uTexture,vUv); color=vec4(c.rgb*uColor.rgb*uColor.a,c.a*uColor.a*uAlpha); if(color.a<0.0005)discard;}`);
+      const fs = this.compile(gl.FRAGMENT_SHADER, `#version 300 es\nprecision highp float; uniform sampler2D uTexture; uniform vec4 uColor; uniform float uAlpha; uniform float uFeather; in vec2 vUv; out vec4 color; void main(){vec4 c=texture(uTexture,vUv); float edge=min(vUv.x,1.0-vUv.x); float feather=uFeather>0.0001?smoothstep(0.0,uFeather,edge):1.0; color=vec4(c.rgb*uColor.rgb*uColor.a,c.a*uColor.a*uAlpha*feather); if(color.a<0.0005)discard;}`);
       const program = gl.createProgram(); gl.attachShader(program, vs); gl.attachShader(program, fs); gl.bindAttribLocation(program, 0, 'aPos'); gl.bindAttribLocation(program, 1, 'aUv'); gl.linkProgram(program); gl.deleteShader(vs); gl.deleteShader(fs);
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`WebGL program link failed: ${gl.getProgramInfoLog(program)}`);
-      return { program, uTexture: gl.getUniformLocation(program, 'uTexture'), uColor: gl.getUniformLocation(program, 'uColor'), uAlpha: gl.getUniformLocation(program, 'uAlpha'), kind };
+      return { program, uTexture: gl.getUniformLocation(program, 'uTexture'), uColor: gl.getUniformLocation(program, 'uColor'), uAlpha: gl.getUniformLocation(program, 'uAlpha'), uFeather: gl.getUniformLocation(program, 'uFeather'), kind };
+    }
+
+    buildAmbientProgram() {
+      const gl = this.gl;
+      const vs = this.compile(gl.VERTEX_SHADER, `#version 300 es
+precision highp float; in vec2 aPos; in vec2 aUv; out vec2 vUv;
+void main(){vUv=aUv;gl_Position=vec4(aPos,0.0,1.0);}`);
+      const fs = this.compile(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float; uniform sampler2D uTexture; uniform vec2 uStep; uniform float uGain; in vec2 vUv; out vec4 color;
+void main(){
+  vec4 c=texture(uTexture,vUv)*0.2255859375;
+  c+=(texture(uTexture,vUv+uStep)+texture(uTexture,vUv-uStep))*0.193359375;
+  vec2 s2=uStep*2.0; c+=(texture(uTexture,vUv+s2)+texture(uTexture,vUv-s2))*0.120849609375;
+  vec2 s3=uStep*3.0; c+=(texture(uTexture,vUv+s3)+texture(uTexture,vUv-s3))*0.0537109375;
+  vec2 s4=uStep*4.0; c+=(texture(uTexture,vUv+s4)+texture(uTexture,vUv-s4))*0.01611328125;
+  vec2 s5=uStep*5.0; c+=(texture(uTexture,vUv+s5)+texture(uTexture,vUv-s5))*0.0029296875;
+  vec2 s6=uStep*6.0; c+=(texture(uTexture,vUv+s6)+texture(uTexture,vUv-s6))*0.000244140625;
+  color=vec4(c.rgb*uGain,1.0);
+}`);
+      const program = gl.createProgram(); gl.attachShader(program, vs); gl.attachShader(program, fs); gl.bindAttribLocation(program, 0, 'aPos'); gl.bindAttribLocation(program, 1, 'aUv'); gl.linkProgram(program); gl.deleteShader(vs); gl.deleteShader(fs);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { const message = gl.getProgramInfoLog(program); gl.deleteProgram(program); throw new Error(`Scene ambient program link failed: ${message}`); }
+      return { program, uTexture: gl.getUniformLocation(program, 'uTexture'), uStep: gl.getUniformLocation(program, 'uStep'), uGain: gl.getUniformLocation(program, 'uGain') };
+    }
+
+    ensureAmbientBackdrop(width, height) {
+      const source = this.ambientSource;
+      if (!source || !this.usesAmbientLayout(width, height)) { if (this.ambientTargets) for (const target of this.ambientTargets) this.deleteRenderTarget(target); this.ambientTargets = null; this.ambientSignature = null; return null; }
+      const signature = `${width}x${height}:${source.width}x${source.height}`; if (signature === this.ambientSignature && this.ambientTargets?.length === 2) return this.ambientTargets[0];
+      const gl = this.gl;
+      if (!this.ambientProgram) this.ambientProgram = this.buildAmbientProgram();
+      if (this.ambientTargets) for (const target of this.ambientTargets) this.deleteRenderTarget(target);
+      const targetWidth = Math.max(1, Math.ceil(width / 4)); const targetHeight = Math.max(1, Math.ceil(height / 4));
+      const [first, second] = [this.createRenderTarget(targetWidth, targetHeight), this.createRenderTarget(targetWidth, targetHeight)]; this.ambientTargets = [first, second]; this.ambientSignature = signature;
+      if (!this.ambientBuffer) this.ambientBuffer = gl.createBuffer(); if (!this.ambientQuadBuffer) { this.ambientQuadBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.ambientQuadBuffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, -1, 1, 0, 1, 1, -1, 1, 0, 1, 1, 1, 1]), gl.STATIC_DRAW); }
+      const vertices = Float32Array.from(this.worldVertices(source.object, source.width, source.height, 'cover')); for (let index = 1; index < vertices.length; index += 4) vertices[index] = -vertices[index];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, first.framebuffer); gl.viewport(0, 0, targetWidth, targetHeight); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.disable(gl.BLEND); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+      const base = source.program; gl.useProgram(base.program); gl.bindBuffer(gl.ARRAY_BUFFER, this.ambientBuffer); gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, source.texture.texture); gl.uniform1i(base.uTexture, 0); const tint = this.vec(source.object.color, [1, 1, 1]); gl.uniform4f(base.uColor, tint[0] ?? 1, tint[1] ?? 1, tint[2] ?? 1, 1); gl.uniform1f(base.uAlpha, 1); gl.uniform1f(base.uFeather, 0); gl.drawArrays(gl.TRIANGLES, 0, 6);
+      const ambient = this.ambientProgram; gl.useProgram(ambient.program); gl.bindBuffer(gl.ARRAY_BUFFER, this.ambientQuadBuffer); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8); gl.uniform1i(ambient.uTexture, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, second.framebuffer); gl.viewport(0, 0, targetWidth, targetHeight); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, first.texture); gl.uniform2f(ambient.uStep, 3.0 / targetWidth, 0); gl.uniform1f(ambient.uGain, 1); gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, first.framebuffer); gl.viewport(0, 0, targetWidth, targetHeight); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, second.texture); gl.uniform2f(ambient.uStep, 0, 3.0 / targetHeight); gl.uniform1f(ambient.uGain, 0.72); gl.drawArrays(gl.TRIANGLES, 0, 6);
+      return first;
+    }
+
+    drawAmbientBackdrop(target, width, height) {
+      const gl = this.gl; if (!target) return;
+      if (!this.presentProgram) this.presentProgram = this.buildBaseProgram('present'); const present = this.presentProgram;
+      if (!this.screenBuffer) { this.screenBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.screenBuffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, -1, 1, 0, 0, 1, -1, 1, 1, 1, 1, 1, 0]), gl.STATIC_DRAW); }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, width, height); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.depthMask(false); gl.useProgram(present.program); gl.bindBuffer(gl.ARRAY_BUFFER, this.screenBuffer); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, target.texture); gl.uniform1i(present.uTexture, 0); gl.uniform4f(present.uColor, 1, 1, 1, 1); gl.uniform1f(present.uAlpha, 1); gl.uniform1f(present.uFeather, 0); gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
     compileEffectProgram(compiled, label) {
@@ -437,7 +487,18 @@ export function installSceneRuntime(createShaderCompiler) {
       return fallback;
     }
 
-    worldVertices(object, width, height) {
+    usesAmbientLayout(width = this.canvas.width, height = this.canvas.height) {
+      if (this.options.fit !== 'contain') return false;
+      const ortho = this.general.orthogonalprojection || {}; const worldAspect = (Number(ortho.width) || width) / Math.max(1, Number(ortho.height) || height); const canvasAspect = width / Math.max(1, height);
+      const oppositeOrientation = (worldAspect < 0.85 && canvasAspect > 1.1) || (worldAspect > 1.15 && canvasAspect < 0.9);
+      return oppositeOrientation && Math.abs(canvasAspect / worldAspect - 1) > 0.02;
+    }
+
+    effectiveFit(width = this.canvas.width, height = this.canvas.height) {
+      return this.options.fit === 'contain' && this.usesAmbientLayout(width, height) ? 'contain' : 'cover';
+    }
+
+    worldVertices(object, width, height, fitMode = this.effectiveFit()) {
       const origin = this.vec(object.origin, [0, 0, 0]); const scale = this.vec(object.scale, [1, 1, 1]); const angles = this.vec(object.angles, [0, 0, 0]);
       const w = width * Math.abs(scale[0] || 1); const h = height * Math.abs(scale[1] || 1); const hw = w / 2; const hh = h / 2;
       const rz = (angles[2] || 0) * Math.PI / 180; const c = Math.cos(rz); const s = Math.sin(rz);
@@ -445,7 +506,7 @@ export function installSceneRuntime(createShaderCompiler) {
       // orthographic editor coordinates and gravity direction.
       const points = [[-hw, -hh, 0, 1], [hw, -hh, 1, 1], [-hw, hh, 0, 0], [-hw, hh, 0, 0], [hw, -hh, 1, 1], [hw, hh, 1, 0]];
       const ortho = this.general.orthogonalprojection || {}; const worldW = Number(ortho.width) || this.canvas.width; const worldH = Number(ortho.height) || this.canvas.height;
-      const fitScale = this.options.fit === 'contain' ? Math.min(this.canvas.width / worldW, this.canvas.height / worldH) : Math.max(this.canvas.width / worldW, this.canvas.height / worldH);
+      const fitScale = fitMode === 'contain' ? Math.min(this.canvas.width / worldW, this.canvas.height / worldH) : Math.max(this.canvas.width / worldW, this.canvas.height / worldH);
       const out = [];
       for (const [px, py, u, v] of points) {
         const wx = (origin[0] || 0) + px * c - py * s; const wy = (origin[1] || 0) + px * s + py * c;
@@ -470,8 +531,9 @@ export function installSceneRuntime(createShaderCompiler) {
         const program = await this.shaderFor(pass.shader || 'genericimage2');
         const textureName = Array.isArray(pass.textures) ? pass.textures[0] : null; if (!textureName) continue;
         const texture = await this.texture(textureName); const size = this.vec(object.size, []); const width = size[0] || (model.autosize ? texture.width : texture.width); const height = size[1] || (model.autosize ? texture.height : texture.height);
-        prepared.push({ pass, program, texture, vertices: this.worldVertices(object, width, height) });
+        prepared.push({ pass, program, texture, width, height, vertices: this.worldVertices(object, width, height) });
       }
+      if (!this.ambientSource && prepared.length) { const source = prepared[0]; this.ambientSource = { object, width: source.width, height: source.height, program: source.program, texture: source.texture }; }
       if (effects.length) {
         if (prepared.length !== 1) throw new Error(`effect chain ${effects.length} reference(s) requires exactly one base material pass; found ${prepared.length}`);
         const effectPasses = await this.prepareEffects(object, effects);
@@ -693,7 +755,7 @@ export function installSceneRuntime(createShaderCompiler) {
       gl.useProgram(base.program.program); if (!this.vertexBuffer) this.vertexBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
       const vertices = new Float32Array(base.vertices.length); for (let index = 0; index < base.vertices.length; index += 4) { vertices[index] = base.vertices[index]; vertices[index + 1] = -base.vertices[index + 1]; vertices[index + 2] = base.vertices[index + 2]; vertices[index + 3] = base.vertices[index + 3]; }
       gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW); const tint = this.vec(layer.object.color, [1, 1, 1]); const alpha = (Number.isFinite(Number(layer.object.alpha)) ? Number(layer.object.alpha) : 1) * (Number.isFinite(Number(layer.object.brightness)) ? Number(layer.object.brightness) : 1);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, base.texture.texture); gl.uniform1i(base.program.uTexture, 0); gl.uniform4f(base.program.uColor, tint[0] ?? 1, tint[1] ?? 1, tint[2] ?? 1, 1); gl.uniform1f(base.program.uAlpha, alpha); gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, base.texture.texture); gl.uniform1i(base.program.uTexture, 0); gl.uniform4f(base.program.uColor, tint[0] ?? 1, tint[1] ?? 1, tint[2] ?? 1, 1); gl.uniform1f(base.program.uAlpha, alpha); gl.uniform1f(base.program.uFeather, this.ambientTargets ? 0.055 : 0); gl.drawArrays(gl.TRIANGLES, 0, 6);
       const effectVertices = new Float32Array([-1, -1, 0, 0, 0, 1, -1, 0, 1, 0, -1, 1, 0, 0, 1, -1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, -1, 0, 1, 0]);
       if (!this.effectBuffer) this.effectBuffer = gl.createBuffer(); let previous = first;
       const persistentPointer = layer.effects.some((effect) => effect.label === 'cursorripple' && effect.output);
@@ -739,7 +801,7 @@ export function installSceneRuntime(createShaderCompiler) {
 
     resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2); const w = Math.max(1, Math.round((this.canvas.clientWidth || window.innerWidth) * dpr)); const h = Math.max(1, Math.round((this.canvas.clientHeight || window.innerHeight) * dpr));
-      if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
+      if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; for (const layer of this.layers) if (Array.isArray(layer.passes)) for (const item of layer.passes) if (item.width && item.height) item.vertices = this.worldVertices(layer.object, item.width, item.height); }
       if (this.gl) this.gl.viewport(0, 0, w, h);
     }
 
@@ -753,6 +815,7 @@ export function installSceneRuntime(createShaderCompiler) {
       this.resize(); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       for (const video of this.videos) { if (video.video.readyState >= 2) { gl.bindTexture(gl.TEXTURE_2D, video.texture); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video.video); } }
       const bg = this.clearColor(); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.clear(gl.COLOR_BUFFER_BIT);
+      const ambient = this.ensureAmbientBackdrop(this.canvas.width, this.canvas.height); if (ambient) this.drawAmbientBackdrop(ambient, this.canvas.width, this.canvas.height);
       let completed = 0; const issues = [...(this.prepareIssues || [])];
       for (const layer of this.layers) {
         if (layer.postprocess) { this.drawPostprocessLayer(layer, time); completed += 1 + layer.effects.length; continue; }
@@ -762,7 +825,7 @@ export function installSceneRuntime(createShaderCompiler) {
           const { pass, program, texture, vertices } = item;
           gl.useProgram(program.program); if (!this.vertexBuffer) this.vertexBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
           gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.DYNAMIC_DRAW);
-          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texture.texture); gl.uniform1i(program.uTexture, 0); gl.uniform4f(program.uColor, a[0] ?? 1, a[1] ?? 1, a[2] ?? 1, 1); gl.uniform1f(program.uAlpha, alpha);
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texture.texture); gl.uniform1i(program.uTexture, 0); gl.uniform4f(program.uColor, a[0] ?? 1, a[1] ?? 1, a[2] ?? 1, 1); gl.uniform1f(program.uAlpha, alpha); gl.uniform1f(program.uFeather, this.ambientTargets ? 0.055 : 0);
           if (pass.blending === 'additive') { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE); } else if (pass.blending === 'normal' || pass.blending === 'translucent' || pass.blending == null) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); } else { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
           gl.drawArrays(gl.TRIANGLES, 0, 6); completed += 1;
         }
@@ -794,12 +857,12 @@ export function installSceneRuntime(createShaderCompiler) {
     expectedFrameMs() { return 1000 / Math.max(1, Number(this.options.refreshRate) || 60); }
     pause() { this.paused = true; this.pauseStarted = performance.now(); this.lastDrawnAt = null; this.resetPointerSampling(); cancelAnimationFrame(this.raf); return this.status(); }
     resume() { if (!this.alive || !this.paused) return this.status(); const now = performance.now(); this.started += now - (this.pauseStarted || now); for (const layer of this.particleLayers) layer.lastTime = 0; this.paused = false; this.lastFrame = now; this.lastDrawnAt = null; this.resetPointerSampling(); this.tickAt = now; this.drawnFrames = 0; this.raf = requestAnimationFrame((time) => this.frame(time)); return this.status(); }
-    status() { return { version: '0.6.1', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', fit: this.options.fit || 'contain', paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', issues: this.issues || [], lastError: this.lastError }; }
-    destroy() { this.alive = false; this.detachPointer(); cancelAnimationFrame(this.raf); for (const item of this.videos) { try { item.video.pause(); } catch {} URL.revokeObjectURL(item.url); } for (const p of this.programs.values()) Promise.resolve(p).then((x) => x?.program && this.gl?.deleteProgram(x.program)).catch(() => {}); for (const program of this.effectPrograms) { try { this.gl?.deleteProgram(program.program); } catch {} } for (const target of [...this.renderTargets]) this.deleteRenderTarget(target); for (const t of this.textures.values()) Promise.resolve(t).then((x) => x?.texture && this.gl?.deleteTexture(x.texture)).catch(() => {}); try { if (this.presentProgram) this.gl?.deleteProgram(this.presentProgram.program); if (this.effectBuffer) this.gl?.deleteBuffer(this.effectBuffer); if (this.screenBuffer) this.gl?.deleteBuffer(this.screenBuffer); } catch {} this.videos.clear(); this.textures.clear(); this.programs.clear(); this.effectPrograms.clear(); this.layers = []; this.particleLayers = []; }
+    status() { return { version: '0.6.2', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', fit: this.options.fit || 'contain', ambientBackdrop: Boolean(this.ambientTargets), paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', issues: this.issues || [], lastError: this.lastError }; }
+    destroy() { this.alive = false; this.detachPointer(); cancelAnimationFrame(this.raf); for (const item of this.videos) { try { item.video.pause(); } catch {} URL.revokeObjectURL(item.url); } for (const p of this.programs.values()) Promise.resolve(p).then((x) => x?.program && this.gl?.deleteProgram(x.program)).catch(() => {}); for (const program of this.effectPrograms) { try { this.gl?.deleteProgram(program.program); } catch {} } for (const target of [...this.renderTargets]) this.deleteRenderTarget(target); for (const t of this.textures.values()) Promise.resolve(t).then((x) => x?.texture && this.gl?.deleteTexture(x.texture)).catch(() => {}); try { if (this.presentProgram) this.gl?.deleteProgram(this.presentProgram.program); if (this.ambientProgram) this.gl?.deleteProgram(this.ambientProgram.program); if (this.effectBuffer) this.gl?.deleteBuffer(this.effectBuffer); if (this.ambientBuffer) this.gl?.deleteBuffer(this.ambientBuffer); if (this.ambientQuadBuffer) this.gl?.deleteBuffer(this.ambientQuadBuffer); if (this.screenBuffer) this.gl?.deleteBuffer(this.screenBuffer); } catch {} this.ambientTargets = null; this.ambientSignature = null; this.ambientProgram = null; this.videos.clear(); this.textures.clear(); this.programs.clear(); this.effectPrograms.clear(); this.layers = []; this.particleLayers = []; }
   }
 
   const previous = window[KEY]; if (previous?.runtime) { try { previous.destroy?.(); } catch {} }
   const runtime = new SceneRuntime();
-  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.6.1-pointer.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
-  return { version: '0.6.1', installed: true, build: '0.6.1-pointer.1' };
+  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.6.2-ambient.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
+  return { version: '0.6.2', installed: true, build: '0.6.2-ambient.1' };
 }

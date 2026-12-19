@@ -1,4 +1,4 @@
-# Codex LiveWall v0.6.1 架构
+# Codex LiveWall v0.6.2 架构
 
 ## 运行拓扑
 
@@ -14,7 +14,13 @@ MP4/WebM/MOV 原始字节按 256 KiB 经 CDP 送到渲染器 Blob 缓存；两�
 
 controller 直接发送 scene.pkg 到 window.__CODEX_LIVEWALL_SCENE__，浏览器模块解析容器、纹理和场景图，创建覆盖整个舞台的 WebGL2 canvas。视频、Scene、Web 之间的切换使用 opacity 过渡；Scene 失去焦点或隐藏时保留待执行的 rAF，在恢复后继续粒子时钟。
 
-Scene 默认采用 `fit: contain`（“适应屏幕 / Fill”）：以 `min(canvasW/worldW, canvasH/worldH)` 等比缩放并居中，世界坐标、图像顶点与粒子都使用同一投影。只有用户显式选择“铺满裁剪 / Cover”才使用 `max(...)`。配置 schema 2 会将旧版无 UI 可选的隐式 cover 一次性迁移到 contain；配置变化由 controller 重新挂载当前 Scene，保留同一个页面前提下重建顶点与 GPU 资源。
+Scene 默认采用智能 `fit: contain`：仅当源场景与画布方向明显不匹配（竖屏源置于横屏，或横屏源置于竖屏）时，以 `min(canvasW/worldW, canvasH/worldH)` 等比缩放并居中，世界坐标、图像顶点与粒子都使用同一投影。正常同方向电脑 Scene 自动使用原生铺满投影，不创建环境背景。用户显式选择 `cover` 则始终铺满裁剪。配置 schema 2 会将旧版无 UI 可选的隐式 cover 一次性迁移到智能 contain；配置变化由 controller 重新挂载当前 Scene。
+
+### 智能环境延展
+
+- 运行时在真实设备像素 resize 之后才计算图层顶点；窗口尺寸变化会同步重算，避免以默认 300×150 初始化造成投影比例偏差。
+- 方向明显不匹配时，引擎从第一张可用图像层取原始纹理，以 cover 几何绘到约 1/4 画布的 RGBA8 目标，再做横/纵两遍 13-tap 二项式高斯模糊并轻微压暗，缓存到命名外的独立 ambient targets。结果每帧直接铺满背景；画布 resize 或重挂载时重建，销毁时统一释放。
+- 完整前景仍以 contain 投影绘制；基础图像 shader 在环境模式启用约 5.5% UV 的左右边缘羽化，使前景自然过渡到同图延展。正常比例 Scene 的 `ambientTargets` 为空且 `uFeather=0`，不产生额外模糊或边缘淡出。
 
 ### 原创效果编译器
 
@@ -27,7 +33,7 @@ Scene 默认采用 `fit: contain`（“适应屏幕 / Fill”）：以 `min(canv
 - 普通图像层的原始材质先绘入全尺寸 RGBA8 离屏目标，随后按作者顺序执行本地效果，使用两张引擎定向纹理乒乓，最终以透明混合回到主画布。斜杠方向、mask/default 纹理、`g_Time`、分辨率、常量与矩阵随 pass 提供；缺失的 stock 噪声/云密度由自有周期分形生成，不复制引擎资产。
 - FBO pass 可为半分辨率 `rgba_backbuffer`、3840→四分之一的 `rgba8888`、256×256 `r8` 等命名目标；`bind[].index` 将命名的 render target 或 `previous` 接到指定 sampler。目标跨 pass 乒乓并可跨帧保留，销毁时统一释放 framebuffer、纹理与 program。
 - `models/util/fullscreenlayer.json` 是内置占位，不含嵌入模型。运行时把当时已经绘好的画面翻转 blit 到引擎定向快照，执行效果后覆盖回舞台，使 `shine`、`localcontrast` 等后处理能读取未旋转方向的真实前序合成结果。
-- v0.4.0 实机验证 16 个效果族；`godrays`、`shine`、`glitter`、`localcontrast` 使用 FBO。v0.6.0 加入 `cursorripple`：页面级 pointer 监听不阻断 Codex 输入；v0.6.1 将指针当前位置/上一帧位置、held/pressed 边沿及 apply/simulate 的 `g_Frametime` 固定为 60 Hz 时间步，避免 240 Hz 渲染导致每帧位移过小和衰减下限过强。apply force → simulate → combine 三 pass 在 `_rt_EightBuffer1/2` 两张 fit 512 RGBA8 目标间持久反馈；非采样帧跳过 apply/simulate、复用持久力场并每帧执行 combine，因而画面仍保持高刷新率。暂停、隐藏、恢复与销毁会重置采样钟，销毁同时释放监听和 FBO。文本、SceneScript、动画模型、绳带粒子和音频反应仍不在 native 池。
+- v0.4.0 实机验证 16 个效果族；`godrays`、`shine`、`glitter`、`localcontrast` 使用 FBO。v0.6.0 加入 `cursorripple`：页面级 pointer 监听不阻断 Codex 输入；v0.6.1 将指针当前位置/上一帧位置、held/pressed 边沿及 apply/simulate 的 `g_Frametime` 固定为 60 Hz 时间步，避免高刷新渲染造成反馈失敏。apply force → simulate → combine 三 pass 在 `_rt_EightBuffer1/2` 两张 fit 512 RGBA8 目标间持久反馈；非采样帧跳过 apply/simulate、复用持久力场并每帧执行 combine，因而画面仍保持高刷新率。v0.6.2 在正常横屏 Scene 上复验：单次 pointermove 到非零 FBO 的读回延迟16 ms；连续轨迹约59.3 Hz tick、456–472渲染FPS，力场持续增长并覆盖整个167,424像素反馈目标。暂停、隐藏、恢复与销毁会重置采样钟，销毁同时释放监听和 FBO。文本、SceneScript、动画模型、绳带粒子和音频反应仍不在 native 池。
 
 ### 热更新与可观测性
 
@@ -41,7 +47,7 @@ CDP Fetch 在隔离目标里截获 livewall.local 请求，由 controller 按项
 
 ## 统一状态与预加载
 
-- library.counts：native / experimental / unsupported；v0.6.1 开发机保持 25 / 40 / 0（Scene native 9）。
+- library.counts：native / experimental / unsupported；v0.6.2 开发机保持 25 / 40 / 0（Scene native 9）。
 - runtime.backend：video-native、livewall-scene-gl、isolated-chromium-oopif。
 - runtime.quality：native-video、native-realtime、native-web；实验性项目不会启动。
 - warmAllVideos 保持全 Video 列表预算预热；原生 Scene 包也按预算预先解码到浏览器内存；Web 仅预先创建轮换下一条，避免同时运行多个复杂网页。控制台以“已就绪”统计实际预加载结果。
