@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.13.1 — 2026-12-20
+
+### Fixed
+
+- Background warming now prepares eligible Video files before any Scene package. With the unchanged 512 MiB cache and 128 MiB per-file background limit, all nine Videos at or below 128 MiB are cached before remaining budget goes to Scenes. Previously six Videos were cached because smaller Scenes consumed budget first.
+
+### Verification
+
+- Fresh controller PID 126260 on the v0.13.1 working tree reached a stable 18/34 cached state at 536,342,659 bytes, below the 536,870,912-byte budget: Video 9/13, Scene 9/18, Web 0/3. Cache pressure stayed `normal`, with zero falls, circuit openings, admissions blocked or hard-budget trips; the active Scene held about 59–60 FPS without errors.
+- The total retained item count is lower than v0.13.0's 22 because eligible Videos now outrank additional small Scenes. Four Videos larger than 128 MiB (236, 429.5, 319.2 and 320.7 MiB) still require on-demand buffering, so AC-V full-list prewarm remains incomplete and no memory limit was relaxed to hide that gap.
+- Automated suite: **67/67** tests pass; a new ordering regression asserts eligible Videos precede smaller Scene packages.
+
 ## 0.13.0 — 2026-12-20
 
 ### Added

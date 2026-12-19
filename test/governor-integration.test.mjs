@@ -3,8 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LiveWallService } from '../src/app.mjs';
+import { backgroundWarmOrder, LiveWallService } from '../src/app.mjs';
 import { normalizeConfig } from '../src/config.mjs';
+
+test('background warming prepares every eligible Video before smaller Scene packages', () => {
+  const ordered = backgroundWarmOrder([
+    { id: 'scene-small', type: 'scene', bytes: 1 },
+    { id: 'video-b', type: 'video', bytes: 300 },
+    { id: 'web-next', type: 'web', bytes: 2 },
+    { id: 'video-a', type: 'video', bytes: 100 },
+    { id: 'scene-b', type: 'scene', bytes: 50 },
+  ]);
+  assert.deepEqual(ordered.map((item) => item.id), ['video-a', 'video-b', 'scene-small', 'scene-b', 'web-next']);
+});
 
 test('an over-budget Scene is circuit-broken, destroyed and replaced by a native Video', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clw-governor-'));

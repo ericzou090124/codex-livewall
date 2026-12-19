@@ -8,7 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('runtime has no third-party npm packages or external stylesheet dependency', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(manifest.version, '0.13.0');
+  assert.equal(manifest.version, '0.13.1');
   assert.equal(manifest.dependencies, undefined);
   assert.equal(manifest.devDependencies, undefined);
   const runtime = fs.readFileSync(path.join(root, 'src', 'client-runtime.js'), 'utf8');

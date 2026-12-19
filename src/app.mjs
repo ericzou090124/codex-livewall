@@ -13,9 +13,18 @@ import { VERSION } from './paths.mjs';
 import { CacheGovernor, CircuitBreaker, MIB, RESOURCE_LIMITS } from './resource-governor.mjs';
 
 const CHUNK_BYTES = 256 * 1024;
-const SCENE_RUNTIME_BUILD = '0.13.0';
+const SCENE_RUNTIME_BUILD = '0.13.1';
 const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' };
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+// Background warming exists first to preserve the Video baseline. Within the
+// 512 MiB stability budget, prepare every eligible Video before spending the
+// remaining room on Scene packages; larger Videos remain on-demand until the
+// explicit full-list prewarm conflict is resolved.
+export function backgroundWarmOrder(items) {
+  const rank = (item) => item.type === 'video' ? 0 : item.type === 'scene' ? 1 : 2;
+  return [...items].sort((a, b) => rank(a) - rank(b) || Number(a.bytes || 0) - Number(b.bytes || 0));
+}
 
 export class LiveWallService {
   constructor({ configStore, paths, log = console.log }) {
@@ -549,7 +558,7 @@ export class LiveWallService {
       const nextNeedsWarm = next && nextItem?.type === 'video' && !cached.has(next) && !this.delivered.has(next) && Number(nextItem.bytes) <= backgroundLimit && (config.warmAllVideos || nextItem.megabytes <= Number(config.prefetchMaxMB));
       if (nextNeedsWarm) { if (!(await this.ensureCacheRoom(Number(nextItem.bytes) || 0, { runtime, protect: [next], label: next }))) return; try { await this.deliver(next); } catch (error) { this.markFailed(next, String(error?.message || error)); } return; }
       if (config.warmAllVideos) {
-        const extras = this.candidates(config).filter((item) => item.id !== runtime.activeId && item.id !== next && !cached.has(item.id) && !this.delivered.has(item.id) && (item.type === 'video' || item.type === 'scene') && Number(item.bytes) <= backgroundLimit).sort((a, b) => a.bytes - b.bytes);
+        const extras = backgroundWarmOrder(this.candidates(config).filter((item) => item.id !== runtime.activeId && item.id !== next && !cached.has(item.id) && !this.delivered.has(item.id) && (item.type === 'video' || item.type === 'scene') && Number(item.bytes) <= backgroundLimit));
         for (const item of extras) { if (!(await this.ensureCacheRoom(Number(item.bytes) || 0, { runtime, protect: [next], allowEvict: false, silent: true, label: item.id }))) continue; try { await this.deliver(item.id); } catch (error) { this.markFailed(item.id, String(error?.message || error)); } break; }
       }
     } catch (error) { if (this.connection?.closed) this.dropConnection(String(error?.message || error)); else this.log(`tick error: ${String(error?.message || error)}`); }

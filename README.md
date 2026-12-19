@@ -2,7 +2,13 @@
 
 原生高帧率动态壁纸引擎，为 Windows 版 Codex Desktop 提供 **Video、Scene、Web** 三类 Wallpaper Engine 壁纸。它直接播放原始视频、用自有 WebGL2 运行时绘制基础 Scene、在隔离 Chromium 中实时运行原始 Web 项目；不修改官方 Codex 安装包，不依赖其他换肤软件。
 
-当前版本 **0.13.0**。它在 v0.12.0 的 Scene、缓存和动画修复之上，新增显式 Web 交互模式与静音 Web Audio 分析路由。
+当前版本 **0.13.1**。它调整后台预热顺序，让体积不超过 128 MiB 的全部 Video 在 Scene 之前预热；完整大 Video 后台预热仍保留为未完成验收项。
+
+## v0.13.1 后台预热优先级
+
+- `backgroundWarmOrder` 先按体积排列并预热所有符合 128 MiB 上限的 Video，再把剩余 512 MiB 预算用于小 Scene。此前小 Scene 先占满预算，13 个 Video 中有 7 个未缓存；调整后 9 个符合上限的 Video 全部缓存，其余 4 个超过 128 MiB 的 Video 仍只能点播时缓冲。
+- 新控制器在线稳定快照为 **Video 9/13、Scene 9/18、Web 0/3，共 18/34**，缓存 536,342,659 字节，低于 512 MiB 预算；压力 `normal`，零回退、零熔断、零硬越界，当前 Scene 约 59–60 FPS。保留项数比旧顺序的 22 少，因为预算优先给 Video，而不是更多小 Scene。
+- 四个大 Video（236、429.5、319.2、320.7 MiB）总计超过 1.3 GiB，无法在 512 MiB 缓存与 128 MiB 单文件后台上限内全部常驻。因此本版改善了 Video 覆盖，但 **AC-V 的“全列表预热”仍未完成**，不会用降低指标或改写原契约来标成通过。67/67 自动化测试通过。
 
 ## v0.13.0 Web 交互与静音音频响应
 
@@ -106,7 +112,7 @@
 
 ## 下载与安装
 
-1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.13.0-win-x64.zip** 与同名 .sha256 文件。旧版本资产保留；Release 是普通用户的下载入口。
+1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.13.1-win-x64.zip** 与同名 .sha256 文件。旧版本资产保留；Release 是普通用户的下载入口。
 2. 校验 ZIP 的 SHA-256。
 3. 解压后双击 **Start.cmd**。ZIP 内置官方 Node.js 22.23.1，无需 npm 或管理员权限。
 4. 如希望普通桌面/开始菜单 Codex 图标也启动带背景的受管会话，可显式双击 **Install.cmd**。它会备份当前用户原快捷方式、提取官方 Codex 图标并重写桌面 `ChatGPT.lnk`、桌面与 Startup 的 `Codex LiveWall.lnk`、用户开始菜单 `Codex.lnk`；这一步不会在下载或解压时自动发生。
@@ -174,7 +180,7 @@
 
 使用系统 Node 22+ 做单元测试；交付包内置 Node 22.23.1。构建脚本为 scripts/build-release.ps1，默认读取 dist/.node-cache 中的官方 Node ZIP 并校验其 SHA-256。安装或升级后运行 `scripts\install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 更新当前用户的图标和守卫；原桌面 ChatGPT 快捷方式保存在 `%LOCALAPPDATA%\CodexLiveWall\backups`。
 
-测试覆盖配置与缓存迁移、Web 交互开关、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数/atan2/纹理格式与 composite/overlay 语法、shape DIRECTDRAW 与可见性默认值、精确 pass 图白名单、cursorripple 反馈绑定、遮罩 shake、粒子容量边界、Web 宿主改写、静音 Web Audio 路由与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.13.0 共 66 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
+测试覆盖配置与缓存迁移、Web 交互开关、Video 扫描与大小限制、后台 Video 优先预热顺序、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数/atan2/纹理格式与 composite/overlay 语法、shape DIRECTDRAW 与可见性默认值、精确 pass 图白名单、cursorripple 反馈绑定、遮罩 shake、粒子容量边界、Web 宿主改写、静音 Web Audio 路由与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.13.1 共 67 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
 
 ## 研究与独立实现
 
