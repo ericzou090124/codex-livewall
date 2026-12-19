@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.0 — 2026-12-19
+
+### Added
+
+- Standalone authenticated relay (`src/relay.mjs`, `scripts/relay.mjs`) binds to loopback by default and exposes only `/health`, bearer-authenticated manifest pages, key identity and encrypted snapshots. Token comparison is constant-time over SHA-256 digests; token values are never logged or returned. Manifest responses keep native-Web-only filtering, ETag/304, paging, 120 requests/minute per key and explicit size limits.
+- Management webpage subscription panel: loopback HTTP or HTTPS-only relay URL, in-memory pairing token input cleared after submission, authenticated paging, ETag reuse, three bounded retries, 429/5xx feedback, cancellation, 2 MiB download budget and native-Web capability cards. Tokens are not persisted to config, localStorage or disk by the page.
+- Live local relay verification: unauthenticated manifest returned 401; authenticated page returned three native Web entries; ETag returned 304; AES-256-GCM snapshot transport contained no plaintext and decrypted to the same three IDs with the paired token. The relay is deployed locally on loopback, while public TLS reverse-proxy deployment remains an explicit deployment step.
+- 50 automated tests pass, including relay authentication, scope separation from controller APIs, ETag, encrypted snapshots and rate limiting.
+
+### Ongoing
+
+- The v0.9.0 runtime is undergoing an eight-hour soak in parallel; publishing v0.10.0 does not retroactively convert that run into a v0.10.0 soak. S3 broader M7 effect coverage and completion of the overnight stability gate remain open.
+
 ## 0.9.0 — 2026-12-19
 
 - Restricted M5 `ropetrail`: verified single-renderer definitions with 1–32 particles, 0.05–5 second trail length, simple lifetime/size/velocity/color initializers, movement/alpha-fade operators and box/sphere emitters render as a textured ribbon. Unsupported rope, spring, sprite-trail and complex operator graphs remain experimental. The two local candidates using this capability still have unrelated audio-reactive/model/shader blockers, so the native count does not change yet.

@@ -1,6 +1,6 @@
 {
   "name": "codex-livewall",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Native real-time Video, Scene and Web wallpapers for the official Codex desktop app on Windows, with an independent WebGL2 scene renderer and isolated Chromium Web runtime.",
   "type": "module",
   "engines": { "node": ">=22" },

@@ -12,7 +12,7 @@ import { VERSION } from './paths.mjs';
 import { CacheGovernor, CircuitBreaker, MIB, RESOURCE_LIMITS } from './resource-governor.mjs';
 
 const CHUNK_BYTES = 256 * 1024;
-const SCENE_RUNTIME_BUILD = '0.9.0-m5.1';
+const SCENE_RUNTIME_BUILD = '0.10.0-relay.1';
 const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' };
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 

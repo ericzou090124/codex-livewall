@@ -6,6 +6,11 @@ let typeFilter = 'all';
 let search = '';
 let busy = false;
 let toastTimer;
+let relayCredential = '';
+let relayController = null;
+let relayRevision = null;
+let relayBusy = false;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const TYPE_LABEL = { video: '视频', scene: '场景', web: '网页' };
 const TYPE_TECH = { video: 'VIDEO', scene: 'SCENE', web: 'WEB' };
@@ -151,4 +156,46 @@ $('#libraryGrid').addEventListener('click', (event) => {
   const pick = event.target.closest('[data-pick]'); if (pick) { const id = pick.dataset.pick; const list = new Set(status.config.playlist); if (list.has(id)) list.delete(id); else list.add(id); patch({ playlist: [...list] }); return; }
   const play = event.target.closest('[data-play]'); if (play) { const item = status.library.items.find((entry) => entry.id === play.dataset.play); act('play', { id: play.dataset.play }); toast(item ? `正在切换 ${TYPE_LABEL[item.type] || ''} 壁纸…` : '正在切换壁纸…'); }
 });
+
+function relayBase(value) {
+  const url = new URL(String(value || '').trim()); if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('请输入仅含协议、主机和端口的中继地址');
+  if (url.protocol === 'https:') return url.origin;
+  if (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return url.origin;
+  throw new Error('配对令牌只能发送给回环 HTTP 或 HTTPS 中继');
+}
+
+async function relayRequest(base, path, token, signal, headers = {}) {
+  let finalError;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const response = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}`, ...headers }, signal, cache: 'no-store' });
+      if (response.status === 429 || response.status >= 500) { if (attempt === 2) throw new Error(response.status === 429 ? `中继限流，稍后重试（${response.headers.get('retry-after') || '?'} 秒）` : `中继暂时不可用 HTTP ${response.status}`); await sleep([250, 750][attempt]); continue; }
+      if (response.status === 401) throw new Error('配对令牌被拒绝'); if (!response.ok && response.status !== 304) throw new Error(`中继返回 HTTP ${response.status}`); return response;
+    } catch (error) { if (error.name === 'AbortError' || /配对令牌|中继限流|中继返回 HTTP|中继暂时不可用/.test(error.message)) throw error; finalError = error; if (attempt === 2) throw new Error(`中继连接失败：${error.message}`); await sleep([250, 750][attempt]); }
+  }
+  throw finalError;
+}
+
+async function syncRelay() {
+  if (relayBusy) return; const tokenInput = $('#relayToken'); const supplied = tokenInput.value.trim(); if (supplied) relayCredential = supplied; tokenInput.value = '';
+  try {
+    const base = relayBase($('#relayUrl').value); if (relayCredential.length < 24) throw new Error('请输入至少 24 字符的配对令牌');
+    relayBusy = true; relayController = new AbortController(); $('#relaySyncBtn').disabled = true; $('#relayCancelBtn').hidden = false; $('#relayStatus').textContent = '正在认证并同步 Web 能力清单…';
+    let cursor = '0'; let pages = 0; let bytes = 0; const items = []; let revision = null; let notModified = false;
+    while (cursor !== null && pages < 128) {
+      const response = await relayRequest(base, `/v1/manifest?cursor=${encodeURIComponent(cursor)}&limit=12`, relayCredential, relayController.signal, pages === 0 && relayRevision ? { 'If-None-Match': relayRevision } : {});
+      if (response.status === 304 && pages === 0) { notModified = true; revision = relayRevision; break; }
+      const raw = await response.text(); bytes += new TextEncoder().encode(raw).length; if (bytes > 2 * 1048576) throw new Error('清单超过 2 MiB 下载预算'); const page = JSON.parse(raw); if (page.schemaVersion !== 1 || !Array.isArray(page.items) || typeof page.revision !== 'string') throw new Error('中继清单格式无效'); revision = page.revision; for (const item of page.items) { if (typeof item.id !== 'string' || item.id.length > 80 || item.backend !== 'isolated-chromium-oopif' || item.quality !== 'native-web') throw new Error('中继返回了非原生 Web 项'); items.push(item); } cursor = page.nextCursor; pages += 1;
+    }
+    if (cursor !== null) throw new Error('清单分页超过安全上限'); relayRevision = revision;
+    if (notModified) { $('#relayStatus').textContent = `清单未变化 · 修订 ${revision.slice(0, 12)}`; return; }
+    const local = new Map((status?.library?.items || []).map((item) => [item.id, item]));
+    $('#relayResults').innerHTML = items.length ? items.map((item) => { const known = local.get(item.id); return `<article class="card"><div class="card-body"><p class="card-title">${esc(item.title)}</p><div class="card-sub"><span>${esc(item.id)}</span><span>${known?.type === 'web' && known.playable ? '本地原生可播' : '仅远程清单'}</span></div></div></article>`; }).join('') : '<div class="empty">中继当前没有原生 Web 订阅项</div>';
+    $('#relayStatus').textContent = `已同步 ${items.length} 个原生 Web 项 · 修订 ${revision.slice(0, 12)} · ${(bytes / 1024).toFixed(1)} KiB · 仅元数据，未下载项目资源`;
+  } catch (error) { $('#relayStatus').textContent = error.name === 'AbortError' ? '同步已取消，未保存任何响应。' : `同步失败：${error.message}`; }
+  finally { relayBusy = false; relayController = null; $('#relaySyncBtn').disabled = false; $('#relayCancelBtn').hidden = true; }
+}
+
+$('#relaySyncBtn').addEventListener('click', syncRelay);
+$('#relayCancelBtn').addEventListener('click', () => relayController?.abort());
 poll(); setInterval(poll, 800);

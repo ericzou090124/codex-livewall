@@ -1,4 +1,4 @@
-# Codex LiveWall v0.9.0 架构
+# Codex LiveWall v0.10.0 架构
 
 ## v0.8.0 统一资源治理与受限扩展
 
@@ -13,6 +13,13 @@
 - `ropetrail` 仅为严格白名单的单渲染器粒子定义生成带状网格：上限 32 粒子、轨迹时长 0.05–5 秒，初始化器/算子/发射器仅允许已实现组合。候选 Scene 还受其它 blocker 阻挡时不会进入 native。
 - `/api/subscription/manifest` 只返回可播放 Web 项，不含本地路径；支持 cursor/limit 分页、ETag 与每来源 120 次/分钟限速。`src/subscription-sync.mjs` 的客户端提供取消、重试退避、304 与字节预算；`sealSyncPayload/openSyncPayload` 提供可选 AES-256-GCM 信封；`downloadResumable` 以 Range 从最后收到的字节续传并校验偏移、总配额。远程认证中继不在本模块内，尚未部署。
 - `scripts/soak.mjs` 对回环状态 API 进行持续 JSONL 采样，记录帧时/显存/缓存峰值、轮换覆盖、回退和熔断。
+
+## v0.10.0 独立认证中继
+
+- `scripts/relay.mjs` 是独立进程，默认仅绑定 `127.0.0.1:47879`，与控制器 47878 分离；不代理控制器 API 或本地文件，只读取库扫描结果并发布原生 Web 元数据。
+- 除 `/health` 外均要求 `Authorization: Bearer <pairing token>`；比较 SHA-256 摘要以避免时序泄露，按 keyId 限速且不回显密钥。令牌来自环境变量或首次启动生成的用户数据文件。
+- `/v1/manifest` 支持 cursor/limit、ETag；`/v1/snapshot` 返回 AES-256-GCM 加密信封，密钥经 HKDF-SHA256 从配对令牌派生；`/v1/whoami` 只返回 keyId、剩余额度与 scope。
+- 管理页面 `src/ui/app.js` 的同步入口只把令牌发送给回环 HTTP 或 HTTPS 地址；不持久化令牌，限制分页数、重试次数和 2 MiB 响应预算，取消使用 AbortController。公网部署需由部署方配置 TLS 反向代理。
 
 ## 运行拓扑
 
