@@ -45,6 +45,15 @@ test('Scene classifier records unsupported renderers and corrupt packages as non
   const bad = inspect(Buffer.from('not a package')); assert.equal(bad.support, 'unsupported'); assert.equal(bad.playable, false); assert.match(bad.blockers[0], /unsupported size|signature/);
 });
 
+test('Scene classifier enforces particle capacity and the verified ropetrail subset', () => {
+  const ropeFiles = baseFiles({ image: null, particle: 'particles/rope.json' });
+  ropeFiles['particles/rope.json'] = { renderer: [{ name: 'ropetrail', length: 1.5 }], maxcount: 16, starttime: 2, material: 'materials/p.json', initializer: [{ name: 'lifetimerandom' }, { name: 'sizerandom' }], operator: [{ name: 'movement' }, { name: 'alphafade' }], emitter: [{ name: 'boxrandom', rate: 2 }] };
+  ropeFiles['materials/p.json'] = { passes: [{ shader: 'genericparticle', textures: ['particle/halo'] }] };
+  const rope = inspect(pkg(ropeFiles)); assert.equal(rope.support, 'native', rope.blockers.join('; ')); assert.equal(rope.features.ropeTrails, 1);
+  const unsupported = structuredClone(ropeFiles); unsupported['particles/rope.json'].operator.push({ name: 'turbulence' }); const blockedRope = inspect(pkg(unsupported)); assert.equal(blockedRope.support, 'experimental'); assert.match(blockedRope.blockers.join(' '), /particle renderer ropetrail/);
+  const capacity = structuredClone(ropeFiles); capacity['particles/rope.json'].maxcount = 4097; const heavy = inspect(pkg(capacity)); assert.equal(heavy.support, 'experimental'); assert.equal(heavy.features.particleCapacity, 4097); assert.match(heavy.blockers.join(' '), /exceeds the 4096 stability budget/);
+});
+
 function verifiedEffectFiles() {
   const files = baseFiles({ effects: [{ file: 'effects/opacity/effect.json', visible: true, passes: [{ constantshadervalues: { alpha: 1 }, textures: [null, 'mask'] }] }] });
   files['effects/opacity/effect.json'] = { replacementkey: 'opacity', passes: [{ material: 'materials/effects/opacity.json' }] };

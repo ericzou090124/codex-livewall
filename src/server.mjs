@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { contentTypeFor } from './library.mjs';
+import { buildWebManifest, readManifestPage, SlidingWindowLimiter } from './subscription-sync.mjs';
 
 const SRC = path.dirname(fileURLToPath(import.meta.url));
 const MAX_BODY = 64 * 1024;
@@ -33,6 +34,7 @@ function serveAsset(response, file, contentType) {
 }
 
 export function createControlServer(app, configStore) {
+  const manifestLimiter = new SlidingWindowLimiter({ limit: 120, windowMs: 60_000 });
   return http.createServer(async (request, response) => {
     try {
       const address = request.socket.localAddress;
@@ -43,6 +45,13 @@ export function createControlServer(app, configStore) {
       if (request.method === 'GET' && url.pathname === '/polish.css') return serveAsset(response, path.join(SRC, 'ui', 'polish.css'), 'text/css; charset=utf-8');
       if (request.method === 'GET' && url.pathname === '/app.js') return serveAsset(response, path.join(SRC, 'ui', 'app.js'), 'text/javascript; charset=utf-8');
       if (request.method === 'GET' && url.pathname === '/api/status') return json(response, 200, app.status());
+      if (request.method === 'GET' && url.pathname === '/api/subscription/manifest') {
+        const gate = manifestLimiter.take(request.socket.remoteAddress || 'loopback'); if (!gate.allowed) { response.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': String(Math.ceil(gate.retryAfterMs / 1000)) }); response.end(JSON.stringify({ error: 'Subscription manifest rate limit exceeded', retryAfterMs: gate.retryAfterMs })); return; }
+        const manifest = buildWebManifest(app.library?.items || []); const etag = `"${manifest.revision}"`;
+        if (request.headers['if-none-match'] === etag) { response.writeHead(304, { ETag: etag, 'Cache-Control': 'no-store' }); response.end(); return; }
+        const page = readManifestPage(manifest, { cursor: url.searchParams.get('cursor') || '0', limit: url.searchParams.get('limit') || undefined });
+        response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ETag: etag }); response.end(JSON.stringify(page)); return;
+      }
       if (request.method === 'GET' && url.pathname.startsWith('/api/preview/')) {
         const id = decodeURIComponent(url.pathname.slice('/api/preview/'.length));
         const item = app.getItem(id);

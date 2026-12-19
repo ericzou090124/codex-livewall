@@ -781,16 +781,19 @@ void main(){
       const texture = await this.texture(textureName); const program = await this.shaderFor(pass.shader || 'genericparticle');
       const renderers = (Array.isArray(definition.renderer) ? definition.renderer : []).map((item) => item.name).filter(Boolean);
       const withSprite = !renderers.length || renderers.includes('sprite');
+      const ropeRenderer = Array.isArray(definition.renderer) && definition.renderer.length === 1 && definition.renderer[0]?.name === 'ropetrail' ? definition.renderer[0] : null;
+      const ropeLength = Number(ropeRenderer?.length); const initNames = new Set((definition.initializer || []).map((item) => item.name)); const operatorNames = new Set((definition.operator || []).map((item) => item.name)); const emitterNames = new Set((definition.emitter || []).map((item) => item.name));
+      const withRope = Boolean(ropeRenderer) && pass.shader === 'genericparticle' && Number.isFinite(ropeLength) && ropeLength >= 0.05 && ropeLength <= 5 && Number(definition.maxcount) >= 1 && Number(definition.maxcount) <= 32 && Number(definition.starttime || 0) <= 12 && [...initNames].every((name) => ['lifetimerandom', 'sizerandom', 'velocityrandom', 'colorrandom'].includes(name)) && [...operatorNames].every((name) => ['movement', 'alphafade'].includes(name)) && [...emitterNames].every((name) => ['boxrandom', 'sphererandom'].includes(name));
       const layer = {
         type: 'particle', object, index, definition, pass, texture, program, particles: [], accumulator: 0,
         rng: this.seedFor((Number(object.id) || 1) * 2654435761 + index * 97), lastTime: 0, simTime: 0,
         maxCount: Math.max(0, Math.min(20000, Math.trunc(this.number(definition.maxcount, 0)))),
-        initializers: new Map(), operators: new Map(), emitters: [], unsupportedRenderers: renderers.filter((name) => name !== 'sprite'),
+        initializers: new Map(), operators: new Map(), emitters: [], renderer: withRope ? 'ropetrail' : withSprite ? 'sprite' : 'unsupported', trailLength: withRope ? ropeLength : 0, unsupportedRenderers: renderers.filter((name) => name !== 'sprite' && !(withRope && name === 'ropetrail')),
       };
       for (const item of definition.initializer || []) layer.initializers.set(item.name, item);
       for (const item of definition.operator || []) layer.operators.set(item.name, item);
       for (const item of definition.emitter || []) layer.emitters.push({ ...item, accumulator: 0, rate: Math.max(0, this.number(item.rate, 0)) });
-      if (!withSprite) {
+      if (!withSprite && !withRope) {
         // Rope/trail renderers are tracked explicitly until their spring
         // integration is available. The rest of the scene remains usable.
         this.unsupportedRenderers = this.unsupportedRenderers || []; this.unsupportedRenderers.push({ object: object.name || index, systems: renderers });
@@ -826,6 +829,7 @@ void main(){
       const alpha = init.get('alpharandom'); p.alpha = alpha ? this.randomBetween(rng, this.number(alpha.min, 1), this.number(alpha.max, alpha.min ?? 1)) : 1;
       const turbulent = init.get('turbulentvelocityrandom'); p.turbAmp = turbulent ? this.randomBetween(rng, this.number(turbulent.speedmin, 0), this.number(turbulent.speedmax, turbulent.speedmin ?? 0)) : 0; p.turbScale = this.number(turbulent?.scale, 0.5); p.phase = rng() * Math.PI * 2; p.phase2 = rng() * Math.PI * 2 + 1.7; p.phase3 = rng() * Math.PI * 2 + 3.1;
       p.frequencyAlpha = rng() * Math.PI * 2; p.frequencySize = rng() * Math.PI * 2; p.frequencyPosition = rng() * Math.PI * 2; p.scaleOsc = rng(); p.scalePos = rng(); p.scaleSize = rng();
+      if (layer.renderer === 'ropetrail') p.trail = [{ x: p.x, y: p.y, time: layer.simTime, age: p.age }];
       layer.particles.push(p);
     }
 
@@ -849,6 +853,7 @@ void main(){
         if (p.turbAmp) { const wave = Math.sin(time * (0.7 + p.turbScale) + p.phase) * p.turbAmp; const wave2 = Math.cos(time * (0.43 + p.turbScale * 0.6) + p.phase2) * p.turbAmp; p.vx += wave * 0.035 * dt; p.vy += wave2 * 0.035 * dt; }
         if (turbulence) { const amplitude = this.randomBetween(() => 0.5, this.number(turbulence.speedmin, 20), this.number(turbulence.speedmax, turbulence.speedmin ?? 40)); const frequency = this.number(turbulence.scale, 0.01) * 12; p.vx += Math.sin(time * frequency + p.phase) * amplitude * (mask[0] ?? 1) * dt; p.vy += Math.cos(time * frequency + p.phase2) * amplitude * (mask[1] ?? 1) * dt; }
         p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.rotation += p.spin * dt;
+        if (layer.renderer === 'ropetrail') { const nextTime = layer.simTime + dt; if (!Array.isArray(p.trail)) p.trail = []; p.trail.push({ x: p.x, y: p.y, time: nextTime, age: p.age }); while (p.trail.length > 2 && nextTime - p.trail[0].time > layer.trailLength) p.trail.shift(); if (p.trail.length > 181) p.trail.splice(0, p.trail.length - 180); }
         particles[write] = p; write += 1;
       }
       particles.length = write; layer.simTime += dt;
@@ -890,7 +895,23 @@ void main(){
         };
         corner(-1, -1, 0, 1); corner(1, -1, 1, 1); corner(-1, 1, 0, 0); corner(-1, 1, 0, 0); corner(1, -1, 1, 1); corner(1, 1, 1, 0);
       }
-      if (!offset) return; gl.useProgram(layer.program.program); if (!this.particleBuffer) this.particleBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer); gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, offset), gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 32, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 8); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, layer.texture.texture); gl.uniform1i(layer.program.uTexture, 0); gl.enable(gl.BLEND); if (layer.pass.blending === 'additive') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE); else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLES, 0, offset / 8); gl.disableVertexAttribArray(2);
+      if (!offset) return; gl.useProgram(layer.program.program); if (!this.particleBuffer) this.particleBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer); gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, offset), gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 32, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 8); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, layer.texture.texture); gl.uniform1i(layer.program.uTexture, 0); gl.enable(gl.BLEND); if (layer.pass.blending === 'additive') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE); else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLES, 0, offset / 8); layer.renderedSegments = offset / 48; layer.renderedVertices = offset / 8; layer.renderedFrames = (layer.renderedFrames || 0) + 1; gl.disableVertexAttribArray(2);
+    }
+
+    drawRopeTrailLayer(layer) {
+      const gl = this.gl; const object = layer.object; const matrix = this.worldMatrix(object); const fitMode = this.effectiveFit(); const override = object.instanceoverride || {}; const tint = this.vec(override.color || override.colorn || object.color, [1, 1, 1]); const opacity = this.number(override.alpha ?? object.alpha, 1); const now = layer.simTime;
+      const histories = []; let segments = 0;
+      for (const p of layer.particles) { const points = (p.trail || []).filter((point) => now - point.time <= layer.trailLength + 0.0001); if (points.length < 2) continue; histories.push({ p, points }); segments += points.length - 1; }
+      if (!segments) return; const data = new Float32Array(segments * 6 * 8); let offset = 0;
+      for (const { p, points } of histories) {
+        const width = Math.max(0.5, this.particleSize(layer, p)); const color = this.particleColor(layer, p); const baseAlpha = this.particleAlpha(layer, p) * opacity; const cr = color[0] * (tint[0] ?? 1); const cg = color[1] * (tint[1] ?? 1); const cb = color[2] * (tint[2] ?? 1); const half = width * 0.5;
+        const emit = (point, nx, ny, u, side) => { const localX = point.x + nx * half * side; const localY = point.y + ny * half * side; const world = this.transformPoint(matrix, localX, localY); const projected = this.projectWorld(world[0], world[1], fitMode); const tail = Math.max(0, Math.min(1, 1 - (now - point.time) / Math.max(0.0001, layer.trailLength))); const alpha = Math.max(0, Math.min(1, baseAlpha * tail)); data.set([projected[0], projected[1], u, side < 0 ? 0 : 1, cr, cg, cb, alpha], offset); offset += 8; };
+        for (let i = 0; i < points.length - 1; i += 1) {
+          const a = points[i]; const b = points[i + 1]; const dx = b.x - a.x; const dy = b.y - a.y; const length = Math.hypot(dx, dy); if (length < 0.0001) continue; const nx = -dy / length; const ny = dx / length; const ua = i / Math.max(1, points.length - 1); const ub = (i + 1) / Math.max(1, points.length - 1);
+          emit(a, nx, ny, ua, -1); emit(a, nx, ny, ua, 1); emit(b, nx, ny, ub, -1); emit(a, nx, ny, ua, 1); emit(b, nx, ny, ub, 1); emit(b, nx, ny, ub, -1);
+        }
+      }
+      if (!offset) return; gl.useProgram(layer.program.program); if (!this.particleBuffer) this.particleBuffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer); gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, offset), gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 32, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 8); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, layer.texture.texture); gl.uniform1i(layer.program.uTexture, 0); gl.enable(gl.BLEND); if (layer.pass.blending === 'additive') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE); else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLES, 0, offset / 8); layer.renderedSegments = offset / 48; layer.renderedVertices = offset / 8; layer.renderedFrames = (layer.renderedFrames || 0) + 1; gl.disableVertexAttribArray(2);
     }
 
     createRenderTarget(width, height, format = 'rgba8888') {
@@ -1078,7 +1099,7 @@ void main(){
       for (const layer of this.particleLayers) {
         const dt = Math.max(0, Math.min(0.1, time - layer.lastTime)); layer.lastTime = time;
         if (dt > 0) { this.emitParticles(layer, dt); this.stepParticles(layer, dt); }
-        this.drawParticleLayer(layer, time); completed += layer.particles.length;
+        if (layer.renderer === 'ropetrail') this.drawRopeTrailLayer(layer); else this.drawParticleLayer(layer, time); completed += layer.particles.length;
       }
       for (const item of this.unsupportedRenderers || []) issues.push(`${item.object}: unsupported particle renderer ${item.systems.join('/')}`);
       this.totalFrames = completed; this.lastLayers = completed; this.issues = issues;
@@ -1114,7 +1135,7 @@ void main(){
     expectedFrameMs() { return this.frameIntervalMs; }
     pause() { this.paused = true; this.pauseStarted = performance.now(); this.lastDrawnAt = null; this.resetPointerSampling(); cancelAnimationFrame(this.raf); return this.status(); }
     resume() { if (!this.alive || !this.paused || this.destroyed) return this.status(); const now = performance.now(); this.started += now - (this.pauseStarted || now); for (const layer of this.particleLayers) layer.lastTime = 0; this.paused = false; this.lastFrame = now; this.nextFrameAt = 0; this.lastDrawAt = 0; this.lastDrawnAt = null; this.slowStreak = 0; this.overBudget = false; this.resetPointerSampling(); this.tickAt = now; this.drawnFrames = 0; this.raf = requestAnimationFrame((time) => this.frame(time)); return this.status(); }
-    status() { return { version: '0.8.0', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', fit: this.options.fit || 'cover', ambientBackdrop: Boolean(this.ambientTargets), paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, totalDrawFrames: this.totalDrawFrames, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, shapeLayers: this.layers.filter((layer) => layer.type === 'shape').length, textLayers: this.layers.filter((layer) => layer.type === 'text').length, textUpdates: this.textUpdates, textKinds: this.layers.filter((layer) => layer.type === 'text').map((layer) => layer.profile), parentedLayers: [...this.transformCache.keys()].filter((object) => object.parent !== undefined && object.parent !== null).length, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', memory: this.memoryStatus(), governance: this.governanceStatus(), overBudget: this.overBudget, issues: this.issues || [], lastError: this.lastError }; }
+    status() { return { version: '0.9.0', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', fit: this.options.fit || 'cover', ambientBackdrop: Boolean(this.ambientTargets), paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, totalDrawFrames: this.totalDrawFrames, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, shapeLayers: this.layers.filter((layer) => layer.type === 'shape').length, textLayers: this.layers.filter((layer) => layer.type === 'text').length, textUpdates: this.textUpdates, textKinds: this.layers.filter((layer) => layer.type === 'text').map((layer) => layer.profile), ropeTrails: this.particleLayers.filter((layer) => layer.renderer === 'ropetrail').length, ropeTrailParticles: this.particleLayers.filter((layer) => layer.renderer === 'ropetrail').reduce((sum, layer) => sum + layer.particles.length, 0), ropeTrailPoints: this.particleLayers.filter((layer) => layer.renderer === 'ropetrail').reduce((sum, layer) => sum + layer.particles.reduce((count, particle) => count + (particle.trail?.length || 0), 0), 0), ropeTrailSegments: this.particleLayers.filter((layer) => layer.renderer === 'ropetrail').reduce((sum, layer) => sum + (layer.renderedSegments || 0), 0), parentedLayers: [...this.transformCache.keys()].filter((object) => object.parent !== undefined && object.parent !== null).length, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', memory: this.memoryStatus(), governance: this.governanceStatus(), overBudget: this.overBudget, issues: this.issues || [], lastError: this.lastError }; }
     destroy() {
       if (this.destroyed) return; this.destroyed = true; this.alive = false; this.paused = true; this.detachPointer(); cancelAnimationFrame(this.raf);
       for (const item of this.videos) { try { item.video.pause(); } catch {} try { URL.revokeObjectURL(item.url); } catch {} }
@@ -1136,6 +1157,6 @@ void main(){
 
   const previous = window[KEY]; if (previous?.runtime) { try { previous.destroy?.(); } catch {} }
   const runtime = new SceneRuntime();
-  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.8.0-m3.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); runtime.libraryBytes = 0; if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
-  return { version: '0.8.0', installed: true, build: '0.8.0-m3.1' };
+  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.9.0-m5.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); runtime.libraryBytes = 0; if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
+  return { version: '0.9.0', installed: true, build: '0.9.0-m5.1' };
 }

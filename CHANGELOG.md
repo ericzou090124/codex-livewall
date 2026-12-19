@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0 — 2026-12-19
+
+- Restricted M5 `ropetrail`: verified single-renderer definitions with 1–32 particles, 0.05–5 second trail length, simple lifetime/size/velocity/color initializers, movement/alpha-fade operators and box/sphere emitters render as a textured ribbon. Unsupported rope, spring, sprite-trail and complex operator graphs remain experimental. The two local candidates using this capability still have unrelated audio-reactive/model/shader blockers, so the native count does not change yet.
+- S4 subscription foundation: loopback `/api/subscription/manifest` exposes only playable Web projects with paging, ETag, a 120-request/minute limiter and whitelisted capability metadata; the standalone client covers cancellation, retry backoff, 304 handling and download byte budgets; optional payload envelopes use HKDF-derived AES-256-GCM and resumable transfers validate `Content-Range` against quota. An authenticated remote relay and public deployment remain unimplemented.
+- S5 soak tooling records 10-second controller samples, resource peaks, rotation coverage, fallbacks, circuit state and failures. The first 30-minute live run produced 180 samples with zero collection failures, covered seven wallpapers, peaked at 534,650,636 cache bytes and 214,461,424 estimated GPU bytes, and caught Scene 3546736089 exceeding its CPU frame budget and safely falling back to Video. A static 4096-particle-capacity admission budget now keeps that 13,568-capacity outlier experimental, moving the pool to 32 native / 33 experimental / 0 unsupported without hard-coding an asset ID.
+- 47 automated tests pass. An authenticated remote relay and full overnight soak remain outside this release.
+
 ## 0.8.0 — 2026-12-19
 
 ### Added
@@ -14,7 +21,7 @@
 - Schema-4 migration reduced the live cache from about 1.95 GiB to 461.9 MiB; Scene 3656628849 ran around 58–60 FPS with 0.24 ms average CPU draw time and 39.5 MiB estimated GPU memory. A 461.9 MiB warm set remained stable without eviction churn.
 - Scene 3223388556 renders three native text layers with bundled fonts; Clock changed `-16:04-` to `-16:05-` across a real minute boundary and its canvas checksum changed from 1991876 to 1783452. Switching away released tracked GPU allocations to zero.
 - Four newly admitted M3 scenes (3824537688, 3591035967, 3752434971, 3546736089) mounted in official Codex WebGL2 with `issues=[]`, no fallback/circuit, maximum observed estimated GPU 204.53 MiB and cache 511.1 MiB.
-- 37 automated tests pass. The local pool is 33 native / 32 experimental / 0 unsupported.
+- 37 automated tests pass. The v0.8.0 local pool was 33 native / 32 experimental / 0 unsupported; v0.9 development applies the new particle-capacity budget below.
 
 ### Limits
 

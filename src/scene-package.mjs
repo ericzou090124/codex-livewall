@@ -148,7 +148,7 @@ export function inspectScenePackage(file) {
   try {
     pkg = readPackageIndex(file); const scene = jsonEntry(pkg, 'scene.json'); if (!scene) throw new Error('scene.json is missing');
     const objects = Array.isArray(scene.objects) ? scene.objects : []; const renderers = new Set(); const materials = new Set(); const blockers = []; let imageObjects = 0; let particleObjects = 0; let shapeObjects = 0; let textObjects = 0; let otherObjects = 0; let effectReferences = 0; let verifiedEffectPasses = 0; let verifiedFramebuffers = 0; let animatedModels = 0; let audioObjects = 0;
-    const unsupportedShaders = new Set(); let nativeTexts = 0; let scriptedVisibility = 0;
+    const unsupportedShaders = new Set(); const unsupportedRendererNames = new Set(); let nativeTexts = 0; let scriptedVisibility = 0; let ropeTrails = 0; let particleCapacity = 0;
     const failEffect = (label, reason) => blockers.push(`effect reference ${label}: ${reason}`);
     const checkEffects = (effects) => {
       for (const effect of effects) {
@@ -206,10 +206,13 @@ export function inspectScenePackage(file) {
         if (effects.length) for (const effect of effects) failEffect(String(effect.file || '<unknown>'), 'layer effects are only supported on image layers');
         particleObjects += 1;
         try {
-          const system = jsonEntry(pkg, object.particle); for (const renderer of system?.renderer || []) if (renderer?.name) renderers.add(renderer.name);
+          const system = jsonEntry(pkg, object.particle); const rendererSpecs = Array.isArray(system?.renderer) ? system.renderer : []; for (const renderer of rendererSpecs) if (renderer?.name) renderers.add(renderer.name); particleCapacity += Math.max(0, Math.trunc(Number(system?.maxcount) || 0));
           const material = system?.material ? jsonEntry(pkg, system.material) : null; if (!material) blockers.push('particle material is missing');
           for (const pass of material?.passes || []) { const shader = String(pass.shader || 'genericparticle'); if (shader !== 'genericparticle') unsupportedShaders.add(shader); }
           if (!Array.isArray(material?.passes) || !material.passes.some((pass) => Array.isArray(pass.textures) && pass.textures.length)) blockers.push('particle material has no texture pass');
+          const ropeSpec = rendererSpecs.length === 1 && rendererSpecs[0]?.name === 'ropetrail' ? rendererSpecs[0] : null; const ropeLength = Number(ropeSpec?.length); const initNames = new Set((system?.initializer || []).map((item) => item.name)); const operatorNames = new Set((system?.operator || []).map((item) => item.name)); const emitterNames = new Set((system?.emitter || []).map((item) => item.name));
+          const verifiedRope = Boolean(ropeSpec) && (material?.passes || []).some((pass) => (pass.shader || 'genericparticle') === 'genericparticle' && Array.isArray(pass.textures) && pass.textures.length) && Number.isFinite(ropeLength) && ropeLength >= 0.05 && ropeLength <= 5 && Number(system.maxcount) >= 1 && Number(system.maxcount) <= 32 && Number(system.starttime || 0) <= 12 && [...initNames].every((name) => ['lifetimerandom', 'sizerandom', 'velocityrandom', 'colorrandom'].includes(name)) && [...operatorNames].every((name) => ['movement', 'alphafade'].includes(name)) && [...emitterNames].every((name) => ['boxrandom', 'sphererandom'].includes(name));
+          if (verifiedRope) ropeTrails += 1; for (const name of rendererSpecs.map((renderer) => renderer?.name).filter(Boolean)) if (name !== 'sprite' && !(verifiedRope && name === 'ropetrail')) unsupportedRendererNames.add(name);
         }
         catch { blockers.push('unreadable particle system'); }
       } else if (object.shape !== undefined) {
@@ -232,12 +235,13 @@ export function inspectScenePackage(file) {
     if (scriptedVisibility) blockers.push(`${scriptedVisibility} scripted visibility layer(s)`);
     if (otherObjects) blockers.push(`${otherObjects} layer(s) outside image/particle`);
     if (animatedModels) blockers.push(`${animatedModels} animated model layer(s)`);
-    const nonSprite = [...renderers].filter((name) => name !== 'sprite'); if (nonSprite.length) blockers.push(`particle renderer ${nonSprite.join('/')}`);
+    if (unsupportedRendererNames.size) blockers.push(`particle renderer ${[...unsupportedRendererNames].join('/')}`);
+    if (particleCapacity > 4096) blockers.push(`particle capacity ${particleCapacity} exceeds the 4096 stability budget`);
     if (unsupportedShaders.size) blockers.push(`shader ${[...unsupportedShaders].join(',')}`);
     if (!objects.length) blockers.push('no scene objects');
     const uniqueBlockers = [...new Set(blockers)];
     const support = uniqueBlockers.length ? ((imageObjects || particleObjects) ? 'experimental' : 'unsupported') : 'native';
-    return { support, playable: support === 'native', quality: support === 'native' ? 'native-realtime' : support === 'experimental' ? 'base-layers-only' : 'none', blockers: uniqueBlockers, features: { packageVersion: pkg.version, entries: pkg.index.size, objects: objects.length, images: imageObjects, particles: particleObjects, shapes: shapeObjects, texts: textObjects, nativeTexts, other: otherObjects, effects: effectReferences, verifiedEffectPasses, verifiedFramebuffers, renderers: [...renderers], materials: materials.size, unsupportedShaders: [...unsupportedShaders], mutedAudioObjects: audioObjects } };
+    return { support, playable: support === 'native', quality: support === 'native' ? 'native-realtime' : support === 'experimental' ? 'base-layers-only' : 'none', blockers: uniqueBlockers, features: { packageVersion: pkg.version, entries: pkg.index.size, objects: objects.length, images: imageObjects, particles: particleObjects, particleCapacity, shapes: shapeObjects, texts: textObjects, nativeTexts, ropeTrails, other: otherObjects, effects: effectReferences, verifiedEffectPasses, verifiedFramebuffers, renderers: [...renderers], materials: materials.size, unsupportedShaders: [...unsupportedShaders], mutedAudioObjects: audioObjects } };
   } catch (error) { return { support: 'unsupported', playable: false, quality: 'none', blockers: [String(error?.message || error)], features: {} }; }
   finally { if (pkg) closePackage(pkg); }
 }
