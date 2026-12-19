@@ -43,3 +43,11 @@ test('an over-budget Scene is circuit-broken, destroyed and replaced by a native
   assert.equal(fs.existsSync(path.join(directory, 'state.json')), true);
   fs.rmSync(directory, { recursive: true, force: true });
 });
+
+test('a dormant Video is evicted when an active Scene pushes the hard cache budget', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'clw-cache-dormant-')); const config = normalizeConfig({ cacheBudgetMB: 512, deliveryPaceMs: 0 }); const calls = [];
+  const service = new LiveWallService({ configStore: { value: config, reload: () => config }, paths: { root: directory, state: path.join(directory, 'state.json'), log: path.join(directory, 'service.log') }, log: () => {} });
+  service.connection = { closed: false, async evaluate(expression) { calls.push(expression); return true; } }; service.lastRuntime = { activeId: 'scene-large', dormantId: 'video-large', cacheIds: ['video-large'] }; service.external = { id: 'scene-large', type: 'scene', paused: false }; service.delivered.set('scene-large', { type: 'scene', bytes: 300 * 1024 * 1024, lastUsed: 1 }); service.delivered.set('video-large', { type: 'video', bytes: 250 * 1024 * 1024, lastUsed: 2 });
+  const plan = await service.enforceCacheBudget(service.lastRuntime); assert.equal(plan.fits, true); assert.equal(plan.pressure, 'normal'); assert.equal(service.delivered.has('video-large'), false); assert.equal(service.delivered.has('scene-large'), true); assert.ok(calls.some((line) => line.includes('discard("video-large")'))); assert.ok(plan.totalBytes <= 512 * 1024 * 1024);
+  fs.rmSync(directory, { recursive: true, force: true });
+});

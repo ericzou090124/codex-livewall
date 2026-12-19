@@ -12,7 +12,7 @@ import { VERSION } from './paths.mjs';
 import { CacheGovernor, CircuitBreaker, MIB, RESOURCE_LIMITS } from './resource-governor.mjs';
 
 const CHUNK_BYTES = 256 * 1024;
-const SCENE_RUNTIME_BUILD = '0.10.0-relay.1';
+const SCENE_RUNTIME_BUILD = '0.11.0-cache.1';
 const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' };
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
@@ -330,7 +330,7 @@ export class LiveWallService {
         const record = preparedWeb || [...this.webSessions.values()].find((entry) => entry.id === id); if (!record) throw new Error('Web session is not prepared'); sessionId = record.sessionId;
       }
       const oldId = previous?.id || null; const oldType = previous?.type || null;
-      await this.connection.evaluate(`(async()=>{const api=${api};const key=${JSON.stringify(id)};const node=api.externalNode(key);const ms=${Math.max(0, Number(durationMs) || 0)};const hasVideo=!!(${api}.status().dormantId && !api.status().activeId);if(ms>0)node.animate([{opacity:0},{opacity:1}],{duration:ms,easing:'ease-in-out',fill:'forwards'});const tasks=[];if(hasVideo)tasks.push(api.suspendVideo(ms));if(ms>0)await new Promise(r=>setTimeout(r,ms));await Promise.all(tasks);node.style.opacity='1';node.getAnimations().forEach(a=>{try{a.cancel()}catch{}});return true})()`, { timeoutMs: Math.max(30000, Number(durationMs) + 10000) });
+      await this.connection.evaluate(`(async()=>{const api=${api};const key=${JSON.stringify(id)};const node=api.externalNode(key);const ms=${Math.max(0, Number(durationMs) || 0)};const hasVideo=!!${api}.status().dormantId;if(ms>0)node.animate([{opacity:0},{opacity:1}],{duration:ms,easing:'ease-in-out',fill:'forwards'});const tasks=[];if(hasVideo)tasks.push(api.suspendVideo(ms));if(ms>0)await new Promise(r=>setTimeout(r,ms));await Promise.all(tasks);node.style.opacity='1';node.getAnimations().forEach(a=>{try{a.cancel()}catch{}});return true})()`, { timeoutMs: Math.max(30000, Number(durationMs) + 10000) });
       if (previous && (previous.id !== id || previous.type !== item.type)) {
         await this.stopExternal(previous);
         if (previous.type === 'scene') { try { await this.connection.evaluate(`window.__CODEX_LIVEWALL_SCENE__?.runtime.player(${JSON.stringify(previous.id)})?.destroy?.()`); } catch {} }
@@ -370,7 +370,12 @@ export class LiveWallService {
   cacheEntries() { return [...this.delivered.entries()].map(([id, record]) => ({ id, type: record.type, bytes: Number(record.bytes) || 0, lastUsed: Number(record.lastUsed) || 0 })); }
 
   protectedCacheIds(runtime = this.lastRuntime, extra = []) {
-    return [runtime?.activeId, runtime?.dormantId, this.external?.id, this.state.plannedNextId, ...extra].filter(Boolean).map(String);
+    // A handed-off Video remains alive only as a fast-return cache.  While an
+    // external Scene/Web owns the stage it must not be protected from LRU:
+    // otherwise a large Scene plus a large dormant Video can exceed the hard
+    // 512 MiB cache budget indefinitely.  The dormant Video can be re-buffered.
+    const dormant = this.external ? null : runtime?.dormantId;
+    return [runtime?.activeId, dormant, this.external?.id, this.state.plannedNextId, ...extra].filter(Boolean).map(String);
   }
 
   async evictDelivered(id) {
@@ -501,7 +506,7 @@ export class LiveWallService {
       if (desired && desired !== runtime.activeId) {
         const item = this.getItem(desired); const reason = this.state.requestPlayId ? 'manual' : this.state.requestNext ? 'next' : 'rotation';
         try {
-          await this.ensureCacheRoom(Number(item.bytes) || 0, { runtime, protect: [runtime.activeId, runtime.dormantId, this.external?.id, desired], allowProtectedOverBudget: true, label: desired });
+          await this.ensureCacheRoom(Number(item.bytes) || 0, { runtime, protect: [runtime.activeId, this.external?.id, desired], allowProtectedOverBudget: true, label: desired });
           await this.deliver(desired);
           if (item.type === 'video') {
             const hadExternal = Boolean(this.external); const oldExternal = this.external;

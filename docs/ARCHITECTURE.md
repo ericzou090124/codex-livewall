@@ -1,4 +1,11 @@
-# Codex LiveWall v0.10.0 架构
+# Codex LiveWall v0.11.0 架构
+
+## v0.11.0 缓存保护修正
+
+- CacheGovernor 的 protected 集合只包含舞台拥有者（活跃 Video 或外部 Scene/Web）、下一条与控制器显式临时保护项。
+- 当外部 Scene/Web 活跃时，客户端运行时的 `dormantId` 是可重缓冲的交接缓存，不再纳入保护；否则大 Scene 与大 Video 合计可长期超过硬预算。
+- 渲染器 `discard` 只拒绝仍可见或正在上传的 Video；已交接且不可见的 dormant 元素会暂停、移除、撤销 Blob URL 并清空缓存与 active 指针，返回该视频时由控制器重新交付。
+- 外部 Scene/Web 激活前，只要 Video 客户端存在 active/dormant 视频就调用 `suspendVideo`，不再依赖“当前无 active Video”这一错误条件；交接完成后缓存保护集合才能正确释放该视频。
 
 ## v0.8.0 统一资源治理与受限扩展
 

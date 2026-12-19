@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.0 — 2026-12-19
+
+### Fixed
+
+- Long-soak evidence on v0.9.0 found cache pressure stuck at `hard`: an active 292.4 MiB Scene plus its handed-off 429.5 MiB dormant Video were both protected, retaining 757,009,915 bytes against the 512 MiB budget. A dormant Video now stays protected only while no external Scene/Web owns the stage; once handed off it becomes an ordinary LRU victim and is re-buffered on return.
+- Live replay showed the controller's eviction was still refused by the renderer because `active.id` matched the handed-off Video. `discard` now retires a non-visible handed-off video element, revokes its Blob URL, clears its cache entry and active pointer; visible/active Video remains pinned.
+- Root cause of the still-visible dormant Video: `activateExternal` only called `suspendVideo` when the client reported no active Video, so a Scene mounted over a playing Video left the video visible and protected. External activation now suspends any cached active Video before accepting Scene/Web ownership.
+- Live replay in v0.11.0: native Video 3732555385 held 429.5 MiB; switching to 292.4 MiB Scene 3774936812 retired the dormant Video, removed it from renderer `cacheIds`, and settled under budget (`normal`, no error). The replacement v0.11.0 long soak started at 08:58 UTC with the fixed controller.
+- Added an integration regression proving a 300 MiB active Scene evicts its 250 MiB dormant Video and returns to normal pressure within budget. 51 automated tests pass.
+- The failed v0.9.0 soak samples remain preserved as evidence; a fresh v0.11.0 long soak starts only after the fixed runtime is deployed.
+
 ## 0.10.0 — 2026-12-19
 
 ### Added

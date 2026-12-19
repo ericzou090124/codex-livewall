@@ -1,7 +1,7 @@
 /** Browser-side runtime. This function is serialized and injected through CDP. */
 export function installCodexLiveWall(initialConfig) {
   const KEY = '__CODEX_LIVEWALL__';
-  const VERSION = '0.10.0';
+  const VERSION = '0.11.0';
   window[KEY]?.destroy?.();
 
   let config = { ...initialConfig };
@@ -313,6 +313,14 @@ export function installCodexLiveWall(initialConfig) {
       return { id, url, bytes: upload.bytes, cached: [...cache.keys()] };
     },
     discard(id) {
+      // Once a Video has been handed off to a Scene/Web stage it is only a
+      // re-bufferable cache entry.  Keep visible/active media pinned, but let
+      // LRU release the dormant video element and its Blob URL so a large
+      // Scene cannot coexist with it beyond the controller's hard budget.
+      if (active?.id === id && !videoVisible && handedOff) {
+        const dormant = active; const entry = cache.get(id); try { retire(dormant.video); } catch {} if (entry?.url) URL.revokeObjectURL(entry.url); cache.delete(id); active = null; lastReason = 'discarded';
+        return true;
+      }
       if (active?.id === id || uploads.has(id)) return false;
       const entry = cache.get(id);
       if (entry) URL.revokeObjectURL(entry.url);
