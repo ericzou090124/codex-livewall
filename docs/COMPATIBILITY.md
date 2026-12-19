@@ -1,17 +1,17 @@
-# Codex LiveWall v0.5.0 兼容性矩阵
+# Codex LiveWall v0.6.0 兼容性矩阵
 
 > 由 `node scripts/report-compatibility.mjs` 从本机只读扫描生成；不会上传或修改工坊文件。原生项目才进入选择、轮换与预热。实验性项目保留在库中用于透明诊断，不执行近似回退。
 
 ## 汇总
 
 - 扫描项目：65（Video 13、Scene 49、Web 3；非壁纸预设不进入库）
-- 原生可播：24（Video 13、Scene 8、Web 3）
-- 实验性：41，全部为仍有未实现能力的 Scene，默认禁用
+- 原生可播：25（Video 13、Scene 9、Web 3）
+- 实验性：40，全部为仍有未实现能力的 Scene，默认禁用
 - 不支持：0
 
 Scene 原生判定 = 包内实际 shader 经无 `eval` 翻译器预处理 + 已实机验证的效果族/组合/资源 pass 图匹配 + 真实 Codex WebGL2 编译、绘制、读回像素和人工截图检查。名称不等于保证：结构或组合偏离已验证实现时仍为 experimental。
 
-已验证效果族：`waterripple`、`foliagesway`、`clouds`、`opacity`、`waterwaves`、`pulse`、`shine`、`tint`、`shake`、`iris`、`swing`、`twirl`、`localcontrast`、`godrays`、`glitter`、`lightshafts`。其中 `godrays`、`shine`、`glitter`、`localcontrast` 使用多通道 FBO；`fullscreenlayer` 支持对已绘制画面做后处理。
+已验证效果族：`waterripple`、`foliagesway`、`clouds`、`opacity`、`waterwaves`、`pulse`、`shine`、`tint`、`shake`、`iris`、`swing`、`twirl`、`localcontrast`、`godrays`、`glitter`、`lightshafts`、`cursorripple`。其中 `godrays`、`shine`、`glitter`、`localcontrast` 使用多通道 FBO；`cursorripple` 使用一对跨帧保留的 fit 512 RGBA8 反馈目标；`fullscreenlayer` 支持对已绘制画面做后处理。
 
 ## Video
 
@@ -50,7 +50,7 @@ Scene 原生判定 = 包内实际 shader 经无 `eval` 翻译器预处理 + 已�
 | 3664910014 | 绝区零 叶瞬光 Zenless Zone Zero Ye Shunguang | experimental | experimental，默认禁用 | effect chain 1 reference(s) requires exactly one base material pass; found 0；1 text layer(s)；1 layer(s) outside image/particle |
 | 3366882745 | 鸣潮 椿 Wuthering Waves Camellya | experimental | experimental，默认禁用 | effect reference effects/xray/effect.json: xray shader family is not yet verified；1 layer(s) outside image/particle；1 audio layer(s)；shader workshop/2727665642/tint |
 | 3347978935 | 鸣潮守岸人（繁星） | experimental | experimental，默认禁用 | effect chain 1 reference(s) requires exactly one base material pass; found 0；3 text layer(s)；particle renderer ropetrail |
-| 3656628849 | 守岸人 | experimental | experimental，默认禁用 | effect reference effects/cursorripple/effect.json: cursorripple shader family is not yet verified |
+| 3656628849 | 守岸人 | native | 实时效果链 8 pass / 4 FBO（native-realtime） | — |
 | 3832314282 | 祀 | experimental | experimental，默认禁用 | effect chain 1 reference(s) requires exactly one base material pass; found 0；3 text layer(s) |
 | 3854788377 | 祀 | experimental | experimental，默认禁用 | 3 text layer(s) |
 | 3815666789 | 祀满潜 | native | 实时效果链 2 pass / 0 FBO（native-realtime） | — |
@@ -70,7 +70,7 @@ Scene 原生判定 = 包内实际 shader 经无 `eval` 翻译器预处理 + 已�
 | 3473549081 | Frieren and the bright sky - 4k HDR Vertical (Upright/Portrait) | native | 实时效果链 34 pass / 4 FBO（native-realtime） | — |
 | 3426865175 | Frieren-Pagoda of flowers 芙莉莲-花之塔[4K] | experimental | experimental，默认禁用 | effect reference effects/depthparallax/effect.json: iris uses an unverified shader configuration ({"QUALITY":1,"MASK":0})；effect reference effects/blurprecise/effect.json: blur_precise shader family is not yet verified；effect reference effects/spin/effect.json: spin shader family is not yet verified；effect reference effects/workshop/2718465779/pulse_/effect.json: pulse_ shader family is not yet verified；effect reference effects/filmgrain/effect.json: filmgrain shader family is not yet verified；3 text layer(s)；1 layer(s) outside image/particle；2 animated model layer(s)；1 audio layer(s)；particle renderer ropetrail/rope |
 | 1959836574 | In The Early Morning Forest | native | 基础图层 / CPU 精灵粒子（native-realtime） | — |
-| 3299228616 | Lonely Cat: Audio visualizer , Clock , Chill , Multi language | experimental | experimental，默认禁用 | effect reference effects/reflection/effect.json: reflection shader family is not yet verified；effect reference effects/cursorripple/effect.json: cursorripple shader family is not yet verified；effect reference effects/workshop/3299091578/pulse/effect.json: pulse uses an unverified shader configuration ({"AUDIOPROCESSING":3,"BLENDMODE":31,"PULSEALPHA":0,"PULSECOLOR":1,"MASK":1})；effect reference effects/shake/effect.json: shake uses an unverified shader configuration ({"AUDIOPROCESSING":0,"NOISE":0,"DIRECTION":1,"TIMEOFFSET":1,"MASK":1})；effect reference effects/workshop/2655151285/pulse/effect.json: pulse uses an unverified shader configuration ({"AUDIOPROCESSING":3,"BLENDMODE":9,"PULSEALPHA":0,"PULSECOLOR":1,"MASK":0})；effect reference effects/workshop/2655151285/waterflow/effect.json: waterflow shader family is not yet verified；effect reference effects/workshop/2655151285/waterripple/effect.json: waterripple uses an unverified shader configuration ({"SPECULAR":0,"MASK":0})；effect reference effects/workshop/2655151285/perspective/effect.json: perspective shader family is not yet verified；effect chain 2 reference(s) requires exactly one base material pass; found 0；effect chain 1 reference(s) requires exactly one base material pass; found 0；60 text layer(s)；37 layer(s) outside image/particle；1 audio layer(s)；particle renderer ropetrail |
+| 3299228616 | Lonely Cat: Audio visualizer , Clock , Chill , Multi language | experimental | experimental，默认禁用 | effect reference effects/reflection/effect.json: reflection shader family is not yet verified；effect reference effects/cursorripple/effect.json: cursorripple uses an unverified shader configuration ({"PERSPECTIVE":0})；effect reference effects/workshop/3299091578/pulse/effect.json: pulse uses an unverified shader configuration ({"AUDIOPROCESSING":3,"BLENDMODE":31,"PULSEALPHA":0,"PULSECOLOR":1,"MASK":1})；effect reference effects/shake/effect.json: shake uses an unverified shader configuration ({"AUDIOPROCESSING":0,"NOISE":0,"DIRECTION":1,"TIMEOFFSET":1,"MASK":1})；effect reference effects/workshop/2655151285/pulse/effect.json: pulse uses an unverified shader configuration ({"AUDIOPROCESSING":3,"BLENDMODE":9,"PULSEALPHA":0,"PULSECOLOR":1,"MASK":0})；effect reference effects/workshop/2655151285/waterflow/effect.json: waterflow shader family is not yet verified；effect reference effects/workshop/2655151285/waterripple/effect.json: waterripple uses an unverified shader configuration ({"SPECULAR":0,"MASK":0})；effect reference effects/workshop/2655151285/perspective/effect.json: perspective shader family is not yet verified；effect chain 2 reference(s) requires exactly one base material pass; found 0；effect chain 1 reference(s) requires exactly one base material pass; found 0；60 text layer(s)；37 layer(s) outside image/particle；1 audio layer(s)；particle renderer ropetrail |
 | 3382968509 | Lost Cat. 5 | experimental | experimental，默认禁用 | effect chain 1 reference(s) requires exactly one base material pass; found 0；effect chain 3 reference(s) requires exactly one base material pass; found 0；effect reference effects/workshop/2944127259/scroll/effect.json: scroll shader family is not yet verified；effect reference effects/workshop/2795521260/color_grading/effect.json: color_grading shader family is not yet verified；effect chain 2 reference(s) requires exactly one base material pass; found 0；effect chain 4 reference(s) requires exactly one base material pass; found 0；7 text layer(s)；1 layer(s) outside image/particle；1 audio layer(s)；particle renderer ropetrail |
 | 3585875739 | Miku Monitoring | experimental | experimental，默认禁用 | effect reference effects/workshop/2423877731/chromatic_aberration/effect.json: chromatic_aberration shader family is not yet verified；effect reference effects/workshop/2718465779/pulse_/effect.json: pulse_ shader family is not yet verified；effect reference effects/workshop/2799421411/audio_responsive_oscilloscope/effect.json: audio_responsive_oscilloscope shader family is not yet verified；effect reference effects/shake/effect.json: shake uses an unverified shader configuration ({"AUDIOPROCESSING":3,"NOISE":0,"DIRECTION":0,"TIMEOFFSET":1,"MASK":0})；effect reference effects/workshop/2811235087/lens_distortion/effect.json: lens_distortion shader family is not yet verified；particle renderer spritetrail |
 | 3439745927 | Miku-黄昏海 | experimental | experimental，默认禁用 | effect reference effects/waterflow/effect.json: waterflow shader family is not yet verified；effect reference effects/blur/effect.json: blur shader family is not yet verified；effect reference effects/depthparallax/effect.json: iris uses an unverified shader configuration ({"QUALITY":1,"MASK":0})；effect chain 2 reference(s) requires exactly one base material pass; found 0；effect chain 1 reference(s) requires exactly one base material pass; found 0；effect reference effects/blurprecise/effect.json: blur_precise shader family is not yet verified；effect reference effects/cloudmotion/effect.json: cloudmotion shader family is not yet verified；effect reference effects/filmgrain/effect.json: filmgrain shader family is not yet verified；1 text layer(s)；2 layer(s) outside image/particle；1 animated model layer(s)；2 audio layer(s) |
@@ -78,7 +78,7 @@ Scene 原生判定 = 包内实际 shader 经无 `eval` 翻译器预处理 + 已�
 | 3546736089 | Night city with beautiful moon and clouds | experimental | experimental，默认禁用 | 3 layer(s) outside image/particle；2 audio layer(s) |
 | 3123908089 | Pink Alley Vertical | native | 实时效果链 4 pass / 0 FBO（native-realtime） | — |
 | 3262885320 | Serene Japanese Town Backstreet | experimental | experimental，默认禁用 | effect reference effects/blend/effect.json: blend shader family is not yet verified；effect reference effects/waterflow/effect.json: waterflow shader family is not yet verified；effect chain 1 reference(s) requires exactly one base material pass; found 0；effect reference effects/workshop/2795521260/color_grading/effect.json: color_grading shader family is not yet verified；effect reference effects/workshop/2822917890/bloom/effect.json: bloom shader family is not yet verified；effect reference effects/filmgrain/effect.json: filmgrain shader family is not yet verified；2 text layer(s)；4 layer(s) outside image/particle；1 audio layer(s)；particle renderer ropetrail/spritetrail |
-| 3373818743 | Sunset Cat [4K] | experimental | experimental，默认禁用 | effect reference effects/waterflow/effect.json: waterflow shader family is not yet verified；effect reference effects/godrays/effect.json: godrays uses an unverified shader configuration ({"BLENDMODE":8,"COPYBG":0})；effect chain 1 reference(s) requires exactly one base material pass; found 0；effect reference effects/cursorripple/effect.json: cursorripple shader family is not yet verified；effect reference effects/pulse/effect.json: pulse uses an unverified shader configuration ({"AUDIOPROCESSING":0,"BLENDMODE":25,"PULSEALPHA":0,"PULSECOLOR":1,"MASK":0})；3 text layer(s)；1 layer(s) outside image/particle；1 audio layer(s)；particle renderer ropetrail/rope |
+| 3373818743 | Sunset Cat [4K] | experimental | experimental，默认禁用 | effect reference effects/waterflow/effect.json: waterflow shader family is not yet verified；effect reference effects/godrays/effect.json: godrays uses an unverified shader configuration ({"BLENDMODE":8,"COPYBG":0})；effect chain 1 reference(s) requires exactly one base material pass; found 0；effect reference effects/cursorripple/effect.json: cursorripple uses an unverified shader configuration ({"PERSPECTIVE":0})；effect reference effects/pulse/effect.json: pulse uses an unverified shader configuration ({"AUDIOPROCESSING":0,"BLENDMODE":25,"PULSEALPHA":0,"PULSECOLOR":1,"MASK":0})；3 text layer(s)；1 layer(s) outside image/particle；1 audio layer(s)；particle renderer ropetrail/rope |
 | 2967775993 | Whale Cloud | experimental | experimental，默认禁用 | effect reference effects/depthparallax/effect.json: iris uses an unverified shader configuration ({"QUALITY":2,"MASK":0})；effect reference effects/waterflow/effect.json: waterflow shader family is not yet verified；effect reference effects/depthparallax/effect.json: iris uses an unverified shader configuration ({"QUALITY":1,"MASK":0})；3 text layer(s)；2 layer(s) outside image/particle；2 audio layer(s)；particle renderer ropetrail |
 | 3175288461 | Windows 98 Plus! | experimental | experimental，默认禁用 | effect reference effects/tint/effect.json: tint uses an unverified shader configuration ({"BLENDMODE":12,"MASK":0})；effect reference effects/workshop/2107481179/tint/effect.json: tint uses an unverified shader configuration ({"BLENDMODE":30,"MASK":1})；effect reference effects/workshop/2846660316/_________________________________/effect.json: _________________________________ shader family is not yet verified；effect chain 1 reference(s) requires exactly one base material pass; found 0；6 text layer(s) |
 | 3818623811 | Ye Shunguang | native | 基础图层 / CPU 精灵粒子（native-realtime） | — |
@@ -93,6 +93,12 @@ Scene 原生判定 = 包内实际 shader 经无 `eval` 翻译器预处理 + 已�
 | 3828896000 | 祀 | native | 隔离 Chromium OOPIF 实时执行（native-web） | 原始资源实时运行；交互转发、系统音频输出与 ES module 导入桥仍是 W1 的边界 |
 | 3683176053 | Aemeath - Wuthering Waves Player | native | 隔离 Chromium OOPIF 实时执行（native-web） | 原始资源实时运行；交互转发、系统音频输出与 ES module 导入桥仍是 W1 的边界 |
 
+## v0.6.0 原生 Scene 交互证据摘要
+
+| Workshop ID | 本轮验证路径 | 观察 |
+| --- | --- | --- |
+| 3656628849 | `cursorripple` 3 pass（apply force → simulate → combine，双 512×327 持久反馈目标）→ `godrays` 5 pass；官方 Codex 渲染器实时 WebGL2 | 约 215–240 回调 FPS，8 个效果 pass，`issues=[]`；静置时两个反馈目标全零；指针路径后 `_rt_EightBuffer2` 从零升到 111,011 个非零字节、52,992 个非零像素（峰值 234/255），180 ms 后仍有 144,116 个非零字节、74,986 个非零像素；静止点击脉冲也产生非零力场；画布截图可见脸部/眼睛周围的折射水波，释放后自然衰减 |
+
 ## v0.4.0 原生 Scene 证据摘要
 
 | Workshop ID | 本轮验证路径 | 观察 |
@@ -102,11 +108,11 @@ Scene 原生判定 = 包内实际 shader 经无 `eval` 翻译器预处理 + 已�
 | 3473549081 | 9 个效果层 34 pass；pulse、waterwaves、tint、opacity、swing、shake、iris、twirl、shine FBO、localcontrast FBO；fullscreenlayer 后处理 | 约 234–240 回调 FPS；整帧 T=0.2/5.2 s 约 99.5% 像素变化；截图核对；postprocess 经翻转 blit 保持方向 |
 | 3575419723 | 18 pass 单层链；godrays FBO、waterripple ×3、foliagesway、glitter R8 FBO ×2、lightshafts、localcontrast FBO | 约 234–240 回调 FPS；整帧 T=0.2/2.2 s 约 83.9% 像素变化、平均 RGB 绝对差约 3.30/255；截图核对 |
 
-读回像素只证明实时输出确实随时间变化及调用吞吐；不等于显示器刷新率，也不替代与 Wallpaper Engine 的逐像素视觉回归。当前矩阵只把已实机检查的效果组合计为 native；未知组合、交互 `cursorripple` 与其余缺口继续显式禁用。
+读回像素只证明实时输出确实随时间变化及调用吞吐；不等于显示器刷新率，也不替代与 Wallpaper Engine 的逐像素视觉回归。当前矩阵只把已实机检查的效果组合计为 native；未知组合与其余缺口继续显式禁用。
 
-## 仍未支持（41 项 experimental 的主要原因）
+## 仍未支持（40 项 experimental 的主要原因）
 
 - 文字 / 字体原生排版、SceneScript、animationlayers / 骨骼动画、rope / ropetrail / spritetrail 与音频反应；依赖这些能力的 Scene 不会因为其他效果可运行而放行。
-- `cursorripple` 的指针投影与交互反馈尚未验证；相关 Scene 仍为 experimental。
+- `cursorripple` 只放行本机 3656628849 的重复验证配置：`PERSPECTIVE=1`、`REFLECTION=1`、`SHADING=0`、`MASK=0` 与精确双反馈图绑定；带碰撞遮罩、着色或其它透视参数的变体仍为 experimental。
 - Web 的作者控件输入转发、系统音频输出、ES module 导入桥与外网 CORS 仍在 W1 评估中；默认保持静音与 Codex DOM 隔离。
 

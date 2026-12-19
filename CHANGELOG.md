@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.0 — 2026-12-19
+
+### Added
+
+- Native interactive `cursorripple` support in the original WebGL2 Scene runtime: frame delta, normalized current/previous pointer coordinates, held/pressed pointer state, identity effect texture projection, persistent named RGBA8 feedback targets and sampler-index bindings. Pointer listeners are passive and live only for the active Scene player.
+- Exact capability policy for the verified cursor-ripple pass graph and combos. 3656628849 “守岸人” is now eligible; masked, shaded, non-perspective, resized or rebound variants remain explicitly experimental.
+- `Install.cmd`, a one-click opt-in wrapper around the existing user-level shortcut installer. It is never run automatically by downloading or extracting the release archive.
+
+### Validation
+
+- Real Codex WebGL2 compiled and ran 8 effect passes (3 cursorripple + 5 godrays) for 3656628849 at roughly 215–240 rAF callbacks per second with `issues=[]`.
+- At rest both fit-512 feedback targets read back zero. An injected pointer path raised `_rt_EightBuffer2` to 111,011 nonzero bytes / 52,992 nonzero pixels with peak 234/255; 180 ms later it still held 144,116 nonzero bytes / 74,986 nonzero pixels. Canvas capture showed visible refraction around the face and eye, and a stationary click pulse produced a nonzero force field that decayed.
+- The local matrix moves from 24 native / 41 experimental to 25 native / 40 experimental: Video 13, Scene 9, Web 3. 24 automated tests pass with system Node and the packaged runtime.
+
+### Compatibility
+
+- Video raw-file playback, Native Glass, 5-minute random/sequential rotation, custom playlists, whole-playlist video warmup, Scene/Web preloading, pause/resume and cleanup semantics are unchanged.
+- Runtime and package versions are reported as 0.6.0. Public v0.2.0–v0.5.0 tags and release assets remain unchanged.
+
 ## 0.5.0 — 2026-12-19
 
 ### Added

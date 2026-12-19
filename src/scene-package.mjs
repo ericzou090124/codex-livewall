@@ -7,7 +7,7 @@ const shaderCompiler = sceneShaderCompiler();
 // Family names whose shader semantics have been independently implemented and
 // exercised on device.  Matching a name is only the first gate; the exact
 // shader source and combo configuration must also pass the checks below.
-const VERIFIED_EFFECT_FAMILIES = new Set(['waterripple', 'foliagesway', 'clouds', 'opacity', 'waterwaves', 'pulse', 'shine', 'tint', 'shake', 'iris', 'swing', 'twirl', 'localcontrast', 'godrays', 'glitter', 'lightshafts']);
+const VERIFIED_EFFECT_FAMILIES = new Set(['waterripple', 'foliagesway', 'clouds', 'opacity', 'waterwaves', 'pulse', 'shine', 'tint', 'shake', 'iris', 'swing', 'twirl', 'localcontrast', 'godrays', 'glitter', 'lightshafts', 'cursorripple']);
 
 function verifiedEffectCombos(family, combos) {
   if (family === 'waterripple') return Number(combos.PERSPECTIVE) === 0 && Number(combos.SPECULAR) === 0;
@@ -36,6 +36,13 @@ function verifiedEffectCombos(family, combos) {
     return Number(combos.NOISE) === 1;
   }
   if (family === 'lightshafts') return Number(combos.BLENDMODE) === 31 && Number(combos.WRITEALPHA) === 0 && Number(combos.RAYMODE) === 0 && Number(combos.RENDERING) === 0 && Number(combos.RAYCORNER) === 0 && Number(combos.MASK) === 0;
+  if (family === 'cursorripple') {
+    const keys = Object.keys(combos).sort().join(',');
+    if (keys === 'PERSPECTIVE') return Number(combos.PERSPECTIVE) === 1;
+    if (keys === 'MASK,PERSPECTIVE,REFLECTION') return Number(combos.PERSPECTIVE) === 1 && Number(combos.REFLECTION) === 1 && Number(combos.MASK) === 0;
+    if (keys === 'PERSPECTIVE,SHADING') return Number(combos.PERSPECTIVE) === 1 && Number(combos.SHADING) === 0;
+    return false;
+  }
   return false;
 }
 
@@ -48,6 +55,12 @@ function verifiedEffectStructure(family, definition) {
   if (family === 'godrays') return names(['_rt_HalfCompoBuffer1', '_rt_HalfCompoBuffer2']) && targets.join('|') === '_rt_HalfCompoBuffer1|_rt_HalfCompoBuffer2|_rt_HalfCompoBuffer1|_rt_HalfCompoBuffer2|';
   if (family === 'shine') return names(['_rt_HalfCompoBuffer1', '_rt_HalfCompoBuffer2']) && targets.join('|') === '_rt_HalfCompoBuffer1|_rt_HalfCompoBuffer2|_rt_HalfCompoBuffer1|_rt_HalfCompoBuffer2|';
   if (family === 'glitter') return names(['_rt_GlitterTiles']) && fbos[0].format === 'r8' && Number(fbos[0].width) === 256 && Number(fbos[0].height) === 256 && targets.join('|') === '_rt_GlitterTiles|';
+  if (family === 'cursorripple') {
+    const bindings = passes.map((pass) => (pass.bind || []).map((binding) => `${binding.index}:${binding.name}`).join(',')).join('|');
+    return names(['_rt_EightBuffer1', '_rt_EightBuffer2']) && fbos.every((item) => item.format === 'rgba8888' && Number(item.fit) === 512 && !item.width && !item.height)
+      && targets.join('|') === '_rt_EightBuffer1|_rt_EightBuffer2|'
+      && bindings === '0:_rt_EightBuffer2|0:_rt_EightBuffer1|0:_rt_EightBuffer2,1:previous';
+  }
   return false;
 }
 

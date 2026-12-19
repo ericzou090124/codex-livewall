@@ -55,6 +55,13 @@ Codex 的官方 CSP 不允许直接嵌入回环 HTTP iframe，但允许 blob: if
 
 Microsoft Store 注册的普通 Codex 图标不会传入自定义调试参数，外部进程也无法事后为已启动 Electron/Chromium 主进程开启 CDP。可靠路径是控制官方可执行文件的启动参数，而不是修改受保护安装目录。v0.5.0 因而提供同外观的用户快捷方式启动器，并以独立会话守卫处理从普通入口产生的无端口实例：先建立受管官方实例，再关闭空白重复实例并聚焦受管窗口。该方案不调用 Codex++，也不依赖其他换肤工具；代价是首次从普通入口启动时可能需要短暂重开一次。
 
+### v0.6.0：真实指针驱动的持久反馈水波
+
+- 公开的 [Cursor Ripple Effect](https://docs.wallpaperengine.io/en/scene/effects/effect/cursorripple.html) 说明了四类交互含义：鼠标移动产生水波、点击也产生水波、反射在图层/透视边界回弹、可用遮罩限制活动区域，并支持可选的波纹着色。公开的 [Shader Variables & Constants](https://docs.wallpaperengine.io/en/scene/shader/variables.html) 定义了归一化的 `g_PointerPosition` / `g_PointerPositionLast`、帧时长及把光标投影到效果空间的矩阵语义。
+- 另查阅公开的 [WallpaperMachine Scene 渲染说明](https://github.com/MMFoundation/WallpaperMachine/blob/11aa754a766ef76812ce11f0d0b5c8e2ee479fff/docs/features/scene-rendering.md) 与 shader uniform 更新实现，仅用于核对 `g_PointerState` 的观测语义：前两项是按住状态、第三项是按下边沿、末项为零。没有复制其代码、着色器或资源。
+- LiveWall 的实现是自有的：ScenePlayer 在页面捕获阶段被动监听 pointer 事件，rAF 以实际帧间隔更新 uniform；双 RGBA8 命名目标跨帧保存力场，三 pass 按已实测绑定执行，暂停/恢复重置指针边沿，销毁移除监听并释放 FBO。
+- 验收同时检查真实官方 Codex WebGL2 编译/运行、静置零状态、指针路径后的非零力场与衰减、点击脉冲、FBO 边界、rAF 回调吞吐和画布截图。3656628849 因该效果从 experimental 升为 native；另外两个包含不同 cursorripple 配置但还叠加反射、文字、音频或其它效果的项目继续保留 blocker，未批量放行。
+
 ## 质量结论
 
-在不借用其他壁纸引擎运行时的前提下，Web 三类本地项目达到原始 HTML/视频/Canvas 的实时原生路径；Scene 基础栈与已验证效果族可在原生 GPU 上实时绘制并保持源纹理尺寸。v0.4.0 的读回像素与截图证明水波、植被、云层、光晕、FBO 卷积及后处理确实在工作，但 SceneScript、骨骼/绳带粒子、文字排版、音频反应、指针交互及部分混合语义仍未完成逐项质量对等。把它们用近似画面或低清视频冒充完成会违反质量要求，因此公开矩阵保留 41 项缺口，并把默认播放、预热和发布范围限制在真正达标的项目。
+在不借用其他壁纸引擎运行时的前提下，Web 三类本地项目达到原始 HTML/视频/Canvas 的实时原生路径；Scene 基础栈与已验证效果族可在原生 GPU 上实时绘制并保持源纹理尺寸。v0.4.0 的读回像素与截图证明水波、植被、云层、光晕、FBO 卷积及后处理确实在工作；v0.6.0 的反馈 FBO、真实/注入指针事件、点击脉冲与画布截图证明交互 cursorripple 也在实时运行。SceneScript、骨骼/绳带粒子、文字排版、音频反应、cursorripple 的未验证遮罩/着色变体及其余效果族仍未完成逐项质量对等。把它们用近似画面或低清视频冒充完成会违反质量要求，因此公开矩阵保留 40 项缺口，并把默认播放、预热和发布范围限制在真正达标的项目。

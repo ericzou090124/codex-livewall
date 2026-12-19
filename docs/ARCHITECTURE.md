@@ -1,4 +1,4 @@
-# Codex LiveWall v0.5.0 架构
+# Codex LiveWall v0.6.0 架构
 
 ## 运行拓扑
 
@@ -25,7 +25,7 @@ controller 直接发送 scene.pkg 到 window.__CODEX_LIVEWALL_SCENE__，浏览�
 - 普通图像层的原始材质先绘入全尺寸 RGBA8 离屏目标，随后按作者顺序执行本地效果，使用两张引擎定向纹理乒乓，最终以透明混合回到主画布。斜杠方向、mask/default 纹理、`g_Time`、分辨率、常量与矩阵随 pass 提供；缺失的 stock 噪声/云密度由自有周期分形生成，不复制引擎资产。
 - FBO pass 可为半分辨率 `rgba_backbuffer`、3840→四分之一的 `rgba8888`、256×256 `r8` 等命名目标；`bind[].index` 将命名的 render target 或 `previous` 接到指定 sampler。目标跨 pass 乒乓并可跨帧保留，销毁时统一释放 framebuffer、纹理与 program。
 - `models/util/fullscreenlayer.json` 是内置占位，不含嵌入模型。运行时把当时已经绘好的画面翻转 blit 到引擎定向快照，执行效果后覆盖回舞台，使 `shine`、`localcontrast` 等后处理能读取未旋转方向的真实前序合成结果。
-- v0.4.0 实机验证 16 个效果族；`godrays`、`shine`、`glitter`、`localcontrast` 使用 FBO。`cursorripple`、文本、SceneScript、动画模型、绳带粒子和音频反应仍不在 native 池。
+- v0.4.0 实机验证 16 个效果族；`godrays`、`shine`、`glitter`、`localcontrast` 使用 FBO。v0.6.0 加入 `cursorripple`：引擎每帧向效果提供 `g_Frametime`、归一化指针当前位置/上一帧位置与 held/pressed 状态，页面级 pointer 监听不阻断 Codex 输入。apply force → simulate → combine 三 pass 在 `_rt_EightBuffer1/2` 两张 fit 512 RGBA8 目标间持久反馈，并在销毁时释放。文本、SceneScript、动画模型、绳带粒子和音频反应仍不在 native 池。
 
 ### 热更新与可观测性
 
@@ -39,7 +39,7 @@ CDP Fetch 在隔离目标里截获 livewall.local 请求，由 controller 按项
 
 ## 统一状态与预加载
 
-- library.counts：native / experimental / unsupported；v0.4.0 开发机为 24 / 41 / 0（Scene native 8）。
+- library.counts：native / experimental / unsupported；v0.6.0 开发机为 25 / 40 / 0（Scene native 9）。
 - runtime.backend：video-native、livewall-scene-gl、isolated-chromium-oopif。
 - runtime.quality：native-video、native-realtime、native-web；实验性项目不会启动。
 - warmAllVideos 保持全 Video 列表预算预热；原生 Scene 包也按预算预先解码到浏览器内存；Web 仅预先创建轮换下一条，避免同时运行多个复杂网页。控制台以“已就绪”统计实际预加载结果。
@@ -55,3 +55,4 @@ src/ui/app.js 提供 Video/Scene/Web 类型筛选、原生可播/实验性/已�
 - 每 1.2 秒检查回环端口与有主窗口的 `ChatGPT` 主进程。端口未就绪且出现普通官方 Codex 实例时，先启动受管实例并等待 `/json/version`，再仅对先前捕获的普通 PID 调用 `CloseMainWindow`，超时后终止残留 PID，最后激活受管窗口。端口已就绪时，额外普通实例被关闭并把既有受管窗口带到前台。
 - 守卫不因用户手动关闭受管 Codex 就无限重开；只有显式启动请求或新普通官方实例出现时才拉起。`Stop.cmd` 先终止守卫、删除锁与请求，再调用控制器停止 API，避免停止后自动恢复。
 - `scripts/install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 是用户态安装入口：备份原 `ChatGPT.lnk`，从官方 exe 提取图标到 LiveWall 数据目录，再写当前用户桌面/开始菜单/启动项快捷方式。不写 HKLM，不改 WindowsApps、app.asar、签名、API Key 或 Base URL。
+- Release 根目录的 `Install.cmd` 只是该显式安装入口的一键包装；下载/解压不会自动运行它，下载者主动执行后才会改写自己的用户快捷方式。

@@ -59,3 +59,31 @@ test('Scene classifier admits only compiled effects with verified pass graphs', 
   const unknown = verifiedEffectFiles(); unknown['effects/opacity/effect.json'].replacementkey = 'xray'; const experimental = inspect(pkg(unknown)); assert.equal(experimental.support, 'experimental'); assert.match(experimental.blockers.join(' '), /xray shader family is not yet verified/);
   const target = verifiedEffectFiles(); target['effects/opacity/effect.json'].fbos = [{ name: '_rt_Test' }]; target['effects/opacity/effect.json'].passes[0].target = '_rt_Test'; const fbo = inspect(pkg(target)); assert.equal(fbo.support, 'experimental'); assert.match(fbo.blockers.join(' '), /verified implementation/);
 });
+
+function verifiedCursorFiles() {
+  const files = baseFiles({ effects: [{ file: 'effects/cursorripple/effect.json', visible: true, passes: [{}, {}, {}] }] });
+  files['effects/cursorripple/effect.json'] = {
+    replacementkey: 'cursorripple',
+    fbos: [{ name: '_rt_EightBuffer1', fit: 512, format: 'rgba8888' }, { name: '_rt_EightBuffer2', fit: 512, format: 'rgba8888' }],
+    passes: [
+      { material: 'materials/effects/apply.json', target: '_rt_EightBuffer1', bind: [{ name: '_rt_EightBuffer2', index: 0 }] },
+      { material: 'materials/effects/simulate.json', target: '_rt_EightBuffer2', bind: [{ name: '_rt_EightBuffer1', index: 0 }] },
+      { material: 'materials/effects/combine.json', bind: [{ name: '_rt_EightBuffer2', index: 0 }, { name: 'previous', index: 1 }] },
+    ],
+  };
+  for (const name of ['apply', 'simulate', 'combine']) files[`materials/effects/${name}.json`] = { passes: [{ shader: `effects/${name}` }] };
+  files['shaders/effects/apply.vert'] = '// [COMBO] {"combo":"PERSPECTIVE","default":1}\nattribute vec3 a_Position; void main(){gl_Position=vec4(a_Position,1.0);}';
+  files['shaders/effects/apply.frag'] = 'uniform float g_Frametime; uniform vec4 g_PointerState; uniform sampler2D g_Texture0; void main(){gl_FragColor=texture(g_Texture0,vec2(0.5));}';
+  files['shaders/effects/simulate.vert'] = '// [COMBO] {"combo":"PERSPECTIVE","default":1}\nattribute vec3 a_Position; void main(){gl_Position=vec4(a_Position,1.0);}';
+  files['shaders/effects/simulate.frag'] = '// [COMBO] {"combo":"REFLECTION","default":1}\nuniform sampler2D g_Texture0;\nuniform sampler2D g_Texture1; // {"combo":"MASK","mode":"opacitymask"}\nuniform float g_Frametime; void main(){gl_FragColor=texture(g_Texture0,vec2(0.5));}';
+  files['shaders/effects/combine.vert'] = '// [COMBO] {"combo":"PERSPECTIVE","default":1}\nattribute vec3 a_Position; void main(){gl_Position=vec4(a_Position,1.0);}';
+  files['shaders/effects/combine.frag'] = '// [COMBO] {"combo":"SHADING","default":0}\nuniform sampler2D g_Texture0; uniform sampler2D g_Texture1; void main(){gl_FragColor=texture(g_Texture1,vec2(0.5));}';
+  return files;
+}
+
+test('Scene classifier admits only the verified persistent cursorripple graph', () => {
+  const native = inspect(pkg(verifiedCursorFiles())); assert.equal(native.support, 'native', native.blockers.join(' ; ')); assert.equal(native.playable, true); assert.equal(native.features.verifiedEffectPasses, 3); assert.equal(native.features.verifiedFramebuffers, 2); assert.deepEqual(native.blockers, []);
+  const noMask = verifiedCursorFiles(); noMask['scene.json'].objects[0].effects[0].passes[1] = { combos: { MASK: 1 } }; const masked = inspect(pkg(noMask)); assert.equal(masked.support, 'experimental'); assert.match(masked.blockers.join(' '), /cursorripple uses an unverified shader configuration/);
+  const wrongBind = verifiedCursorFiles(); wrongBind['effects/cursorripple/effect.json'].passes[2].bind.pop(); const bind = inspect(pkg(wrongBind)); assert.equal(bind.support, 'experimental'); assert.match(bind.blockers.join(' '), /cursorripple effect pass graph/);
+  const small = verifiedCursorFiles(); small['effects/cursorripple/effect.json'].fbos[0].fit = 256; const resized = inspect(pkg(small)); assert.equal(resized.support, 'experimental'); assert.match(resized.blockers.join(' '), /cursorripple effect pass graph/);
+});

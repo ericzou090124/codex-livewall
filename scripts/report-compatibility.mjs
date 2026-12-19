@@ -13,7 +13,7 @@ const row = (cells) => `| ${cells.map((cell) => String(cell).replace(/\|/g, '\\|
 const header = (labels) => [row(labels), row(labels.map(() => '---'))];
 
 const lines = [
-  '# Codex LiveWall v0.5.0 兼容性矩阵',
+  '# Codex LiveWall v0.6.0 兼容性矩阵',
   '',
   '> 由 `node scripts/report-compatibility.mjs` 从本机只读扫描生成；不会上传或修改工坊文件。原生项目才进入选择、轮换与预热。实验性项目保留在库中用于透明诊断，不执行近似回退。',
   '',
@@ -26,7 +26,7 @@ const lines = [
   '',
   'Scene 原生判定 = 包内实际 shader 经无 `eval` 翻译器预处理 + 已实机验证的效果族/组合/资源 pass 图匹配 + 真实 Codex WebGL2 编译、绘制、读回像素和人工截图检查。名称不等于保证：结构或组合偏离已验证实现时仍为 experimental。',
   '',
-  '已验证效果族：`waterripple`、`foliagesway`、`clouds`、`opacity`、`waterwaves`、`pulse`、`shine`、`tint`、`shake`、`iris`、`swing`、`twirl`、`localcontrast`、`godrays`、`glitter`、`lightshafts`。其中 `godrays`、`shine`、`glitter`、`localcontrast` 使用多通道 FBO；`fullscreenlayer` 支持对已绘制画面做后处理。',
+  '已验证效果族：`waterripple`、`foliagesway`、`clouds`、`opacity`、`waterwaves`、`pulse`、`shine`、`tint`、`shake`、`iris`、`swing`、`twirl`、`localcontrast`、`godrays`、`glitter`、`lightshafts`、`cursorripple`。其中 `godrays`、`shine`、`glitter`、`localcontrast` 使用多通道 FBO；`cursorripple` 使用一对跨帧保留的 fit 512 RGBA8 反馈目标；`fullscreenlayer` 支持对已绘制画面做后处理。',
   '',
   '## Video',
   '',
@@ -49,6 +49,12 @@ const lines = [
   ...header(['Workshop ID', '标题', '后端状态', '质量路径', '能力/缺口']),
   ...byType('web').map((item) => row([item.id, clean(item.title), item.support, item.playable ? '隔离 Chromium OOPIF 实时执行（native-web）' : '不可播', item.playable ? '原始资源实时运行；交互转发、系统音频输出与 ES module 导入桥仍是 W1 的边界' : clean((item.blockers || []).join('; '))])),
   '',
+  '## v0.6.0 原生 Scene 交互证据摘要',
+  '',
+  '| Workshop ID | 本轮验证路径 | 观察 |',
+  '| --- | --- | --- |',
+  '| 3656628849 | `cursorripple` 3 pass（apply force → simulate → combine，双 512×327 持久反馈目标）→ `godrays` 5 pass；官方 Codex 渲染器实时 WebGL2 | 约 215–240 回调 FPS，8 个效果 pass，`issues=[]`；静置时两个反馈目标全零；指针路径后 `_rt_EightBuffer2` 从零升到 111,011 个非零字节、52,992 个非零像素（峰值 234/255），180 ms 后仍有 144,116 个非零字节、74,986 个非零像素；静止点击脉冲也产生非零力场；画布截图可见脸部/眼睛周围的折射水波，释放后自然衰减 |',
+  '',
   '## v0.4.0 原生 Scene 证据摘要',
   '',
   '| Workshop ID | 本轮验证路径 | 观察 |',
@@ -58,12 +64,12 @@ const lines = [
   '| 3473549081 | 9 个效果层 34 pass；pulse、waterwaves、tint、opacity、swing、shake、iris、twirl、shine FBO、localcontrast FBO；fullscreenlayer 后处理 | 约 234–240 回调 FPS；整帧 T=0.2/5.2 s 约 99.5% 像素变化；截图核对；postprocess 经翻转 blit 保持方向 |',
   '| 3575419723 | 18 pass 单层链；godrays FBO、waterripple ×3、foliagesway、glitter R8 FBO ×2、lightshafts、localcontrast FBO | 约 234–240 回调 FPS；整帧 T=0.2/2.2 s 约 83.9% 像素变化、平均 RGB 绝对差约 3.30/255；截图核对 |',
   '',
-  '读回像素只证明实时输出确实随时间变化及调用吞吐；不等于显示器刷新率，也不替代与 Wallpaper Engine 的逐像素视觉回归。当前矩阵只把已实机检查的效果组合计为 native；未知组合、交互 `cursorripple` 与其余缺口继续显式禁用。',
+  '读回像素只证明实时输出确实随时间变化及调用吞吐；不等于显示器刷新率，也不替代与 Wallpaper Engine 的逐像素视觉回归。当前矩阵只把已实机检查的效果组合计为 native；未知组合与其余缺口继续显式禁用。',
   '',
-  '## 仍未支持（41 项 experimental 的主要原因）',
+  '## 仍未支持（40 项 experimental 的主要原因）',
   '',
   '- 文字 / 字体原生排版、SceneScript、animationlayers / 骨骼动画、rope / ropetrail / spritetrail 与音频反应；依赖这些能力的 Scene 不会因为其他效果可运行而放行。',
-  '- `cursorripple` 的指针投影与交互反馈尚未验证；相关 Scene 仍为 experimental。',
+  '- `cursorripple` 只放行本机 3656628849 的重复验证配置：`PERSPECTIVE=1`、`REFLECTION=1`、`SHADING=0`、`MASK=0` 与精确双反馈图绑定；带碰撞遮罩、着色或其它透视参数的变体仍为 experimental。',
   '- Web 的作者控件输入转发、系统音频输出、ES module 导入桥与外网 CORS 仍在 W1 评估中；默认保持静音与 Codex DOM 隔离。',
   ''
 ];

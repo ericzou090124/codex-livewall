@@ -2,9 +2,17 @@
 
 原生高帧率动态壁纸引擎，为 Windows 版 Codex Desktop 提供 **Video、Scene、Web** 三类 Wallpaper Engine 壁纸。它直接播放原始视频、用自有 WebGL2 运行时绘制基础 Scene、在隔离 Chromium 中实时运行原始 Web 项目；不修改官方 Codex 安装包，不依赖其他换肤软件。
 
-当前版本 **0.5.0**。本版在 v0.4.0 的原创 Scene 效果栈基础上加入普通 Codex 图标启动器与会话守卫：点击同外观的 Codex 图标会启动可注入的官方 Codex；从普通入口误启动不带调试端口的实例时，守卫会拉起或切回带背景的受管窗口并关闭空白重复实例。实现不依赖 Codex++。
+当前版本 **0.6.0**。本版在 v0.5.0 的启动器、会话守卫与 v0.4.0 原创效果栈上加入可交互的 `cursorripple` 原生 Scene 后端：真实指针位置、上一帧位置与点击脉冲驱动持久反馈水波，完成 3656628849“守岸人”的真机验证；Video、Native Glass、统一调度与全部旧版能力保持兼容。
 
-## v0.5.0 启动体验
+## v0.6.0 原生指针水波
+
+- Scene 运行时按帧记录 `g_Frametime`、归一化 `g_PointerPosition` / `g_PointerPositionLast` 与 `g_PointerState`（held / pressed）；在官方 Codex 页面监听真实 `pointermove` / `pointerdown` / `pointerup`，不挡住 Codex 自身的点击，也不把壁纸改成静态图。
+- `cursorripple` 的 apply force → simulate → combine 三 pass 在两张 fit 512 的 RGBA8 命名目标间持续反馈，`bind[].index` 同时接入力场与 `previous` 原画面；混合 shader 使用力场梯度对原始图层做实时折射。暂停、恢复、隐藏和销毁会清理时钟、指针边沿与反馈资源。
+- 3656628849（守岸人）在真实 Codex WebGL2 中编译 8 个效果 pass（cursorripple 3 + godrays 5），约 215–240 次/秒 rAF 回调、`issues=[]`。静置时两张反馈目标为零；指针路径后模拟目标从零升到 111,011 个非零字节、52,992 个非零像素，180 ms 后仍有 144,116 个非零字节、74,986 个非零像素，画布可见脸部与眼睛周围的实时折射；静止点击也产生非零力场并自然衰减。
+- 分类器只放行已实测配置：`PERSPECTIVE=1`、`REFLECTION=1`、`SHADING=0`、`MASK=0`、双 fit 512 RGBA8 反馈图与精确绑定图；其它 cursorripple 变体继续明确列为 experimental，不靠“能编译”放行。
+- 新增 `Install.cmd` 一键入口，方便 Release 下载者主动运行 `install-shortcuts.ps1 -TakeOverCodexIcon -RestartService`。普通 ZIP 下载或解压不会自行改快捷方式；脚本只在你明确双击/运行时修改当前用户快捷方式并备份原桌面 `ChatGPT.lnk`，不写系统级注册表。
+
+## v0.5.0 启动体验（保留）
 
 - `scripts/install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 会备份原桌面 `ChatGPT.lnk`，再让同名同图标快捷方式调用 LiveWall 启动器；同时在当前用户开始菜单创建 Codex 启动项，并更新 LiveWall 自己的桌面控制台与启动项快捷方式。修改的是用户快捷方式和 LiveWall 专用配置，不改官方 WindowsApps、app.asar 或签名。
 - 点击 Codex 图标时，`scripts/start.ps1` 启动控制器并通知 `scripts/codex-guard.ps1`；守卫直接运行官方 Microsoft Store 包的 `ChatGPT.exe`，参数只在本机回环调试并指向持久化的 LiveWall 配置目录，因此登录状态和会话历史继续保留。
@@ -17,16 +25,17 @@
 |---|---|---:|---|---|
 | Video | Chromium 原生 video + Blob + 双播放器 | 13 / 13 | 原始 MP4/WebM 实时解码 | 原始分辨率、源帧率，不转码 |
 | Web | sandbox blob iframe + 隔离 Chromium + 本地资产拦截 | 3 / 3 | 原始 HTML/CSS/JS/Canvas/WebGL/video 实时执行 | 保留原项目资源与播放分辨率，不截图、不转码 |
-| Scene | LiveWall 原创 WebGL2 引擎 + 效果编译器 + FBO pass 图 | 8 / 49 原生可播；41 项实验性 | 原始 scene.pkg 纹理、场景图、CPU 精灵粒子、本地效果链、FBO 卷积与后处理 | 16 个已实机验证效果族；文字、SceneScript、动画模型、绳带粒子、音频与指针交互等不冒充完成 |
+| Scene | LiveWall 原创 WebGL2 引擎 + 效果编译器 + FBO pass 图 | 9 / 49 原生可播；40 项实验性 | 原始 scene.pkg 纹理、场景图、CPU 精灵粒子、本地效果链、FBO 卷积、后处理与指针水波反馈 | 17 个已实机验证效果族；文字、SceneScript、动画模型、绳带粒子、音频及未验证效果变体等不冒充完成 |
 
-默认轮换、自定义列表、手动切换、混合列表与“下一条”只选择 24 个原生可播项目。41 个实验性 Scene 仍显示在管理面板并列出具体缺口，但不能被误设为轮播项。
+默认轮换、自定义列表、手动切换、混合列表与“下一条”只选择 25 个原生可播项目。40 个实验性 Scene 仍显示在管理面板并列出具体缺口，但不能被误设为轮播项。
 
 ## 下载与安装
 
-1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.5.0-win-x64.zip** 与同名 .sha256 文件。旧的 v0.4.0/v0.3.0/v0.2.0 资产保留；Release 是普通用户的下载入口。
+1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.6.0-win-x64.zip** 与同名 .sha256 文件。旧的 v0.5.0/v0.4.0/v0.3.0/v0.2.0 资产保留；Release 是普通用户的下载入口。
 2. 校验 ZIP 的 SHA-256。
 3. 解压后双击 **Start.cmd**。ZIP 内置官方 Node.js 22.23.1，无需 npm 或管理员权限。
-4. 管理面板位于 http://127.0.0.1:47878/ 。双击 **Stop.cmd** 暂停并移除所有注入层、恢复官方界面。
+4. 如希望普通桌面/开始菜单 Codex 图标也启动带背景的受管会话，可显式双击 **Install.cmd**。它会备份当前用户原快捷方式、提取官方 Codex 图标并重写桌面 `ChatGPT.lnk`、桌面与 Startup 的 `Codex LiveWall.lnk`、用户开始菜单 `Codex.lnk`；这一步不会在下载或解压时自动发生。
+5. 管理面板位于 http://127.0.0.1:47878/ 。双击 **Stop.cmd** 暂停并移除所有注入层、恢复官方界面。
 
 环境：Windows 10/11 x64、官方 Microsoft Store 版 Codex Desktop。Video/Web/Scene 的内容来自本机 Wallpaper Engine 工坊；发布包不包含任何第三方壁纸、字体、音乐或美术资源。
 
@@ -58,9 +67,10 @@
 - v0.4.0 新增 `src/scene-shader.mjs`：无 `eval` 的递归下降组合表达式求值、`#if/#elif/#ifdef`、include 白名单、GLSL ES 3.00 两阶段转换、行向量 `mul`、显式浮点提升及整数数组/循环保留。Node 分类器与服务端注入浏览器使用同一翻译工厂。
 - 单通道效果链由全尺寸 RGBA8 双目标乒乓驱动，支持参数化时间/分辨率/纹理 uniform、mask、缺省程序噪声与云密度；已验证 waterripple、foliagesway、clouds、opacity、waterwaves、pulse、tint、shake、iris、swing、twirl。
 - 多通道 FBO 支持 `rgba_backbuffer`、`rgba8888`、R8 目标和 `bind[].index` 的 `previous`/命名目标重绑；`godrays`、`shine`、`glitter`、`localcontrast` 与 `lightshafts` 已进入实机验证的 Scene。`fullscreenlayer` 用翻转 blit 快照前序画面，方向与源纹理一致。
+- v0.6.0 增加跨帧持久反馈目标与指针/帧时长/效果投影 uniform。3656628849 的两张 512×327 RGBA8 目标持续保存水波状态；鼠标移动和点击都经真实页面事件进入 shader，视觉与 FBO 读回证据见任务记录；兼容矩阵中的其它 40 个 Scene 仍因明确缺口不进入 native 池。
 - 新原生项目最终实机约 234–240 回调 FPS、`issues=[]`：3815666789（祀满潜，waterripple→foliagesway，2 pass）；3123908089（Pink Alley Vertical，2 层 clouds×2/foliagesway/opacity 4 pass 加原有粒子）；3473549081（Frieren bright sky，9 个效果层 34 pass，含 shine/localcontrast FBO 与后处理）；3575419723（Blue Glow Beach，单层 18 pass，含 godrays/glitter/localcontrast FBO）。时间样本读回分别观察到约 90.4%、96.5%、99.5%、83.9% 整帧像素变化；回调吞吐、像素差与截图证据保存在任务证据中，不声称逐像素等同闭源引擎。
 
-**仍未实现，因此不进入 native 池：** `cursorripple` 所需的指针投影/交互反馈；SceneScript；文字排版与字体栅格化；骨骼/动画模型（animationlayers）；网格/灯光等非图像非粒子对象；rope/ropetrail/spritetrail 粒子；音频反应；以及未列入实机验证的其它效果族/组合。41 个本机 Scene 因这些缺口被静态分类为 experimental；没有用静帧或预渲染视频替代。
+**仍未实现，因此不进入 native 池：** SceneScript；文字排版与字体栅格化；骨骼/动画模型（animationlayers）；网格/灯光等非图像非粒子对象；rope/ropetrail/spritetrail 粒子；音频反应；`cursorripple` 的碰撞遮罩/着色变体；以及未列入实机验证的其它效果族/组合。40 个本机 Scene 因这些缺口被静态分类为 experimental；没有用静帧或预渲染视频替代。
 
 ## Web：隔离的原始网页运行时
 
@@ -88,7 +98,7 @@
 
 使用系统 Node 22+ 做单元测试；交付包内置 Node 22.23.1。构建脚本为 scripts/build-release.ps1，默认读取 dist/.node-cache 中的官方 Node ZIP 并校验其 SHA-256。安装或升级后运行 `scripts\install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 更新当前用户的图标和守卫；原桌面 ChatGPT 快捷方式保存在 `%LOCALAPPDATA%\CodexLiveWall\backups`。
 
-测试覆盖配置校验与持久化、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数语法与无动态求值、已验证 pass 图白名单、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.5.0 共 23 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
+测试覆盖配置校验与持久化、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数语法与无动态求值、已验证 pass 图白名单与 cursorripple 反馈图绑定、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.6.0 共 24 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
 
 ## 研究与独立实现
 

@@ -165,6 +165,9 @@ export function installSceneRuntime(createShaderCompiler) {
       this.effectPrograms = new Set(); this.renderTargets = new Set(); this.prepareIssues = [];
       this.effectStats = { layers: 0, passes: 0 };
       this.width = 0; this.height = 0; this.lastReport = null;
+      this.lastDrawnAt = null; this.frameDelta = 0;
+      this.pointer = { x: 0.5, y: 0.5, lastX: 0.5, lastY: 0.5, held: false, pressed: false };
+      this.pointerListeners = null;
     }
 
     entry(name) { return this.pkg.entries.get(name) || null; }
@@ -184,10 +187,43 @@ export function installSceneRuntime(createShaderCompiler) {
       await this.prepareLayers();
       this.resize();
       this.alive = true; this.paused = Boolean(this.options.startPaused); this.started = performance.now(); this.lastFrame = this.started; this.tickAt = this.started;
+      this.attachPointer();
       this.draw(0);
       this.readyState = 4;
       if (!this.paused) this.raf = requestAnimationFrame((now) => this.frame(now));
       return this.status();
+    }
+
+    attachPointer() {
+      if (this.pointerListeners || typeof window === 'undefined' || !window.addEventListener) return;
+      const state = this.pointer;
+      const position = (event) => {
+        const width = Math.max(1, Number(window.innerWidth) || this.canvas.clientWidth || 1);
+        const height = Math.max(1, Number(window.innerHeight) || this.canvas.clientHeight || 1);
+        state.x = Math.max(0, Math.min(1, Number(event?.clientX || 0) / width));
+        state.y = Math.max(0, Math.min(1, Number(event?.clientY || 0) / height));
+      };
+      const move = (event) => { if (!this.paused) position(event); };
+      const down = (event) => { if (this.paused || event.button !== 0) return; position(event); state.held = true; state.pressed = true; };
+      const up = (event) => { if (!this.paused) position(event); state.held = Boolean(Number(event?.buttons) & 1); };
+      const release = () => { state.held = false; };
+      const options = { capture: true, passive: true };
+      window.addEventListener('pointermove', move, options);
+      window.addEventListener('pointerdown', down, options);
+      window.addEventListener('pointerup', up, options);
+      window.addEventListener('pointercancel', release, options);
+      window.addEventListener('blur', release);
+      this.pointerListeners = { move, down, up, release, options };
+    }
+
+    detachPointer() {
+      const listeners = this.pointerListeners; if (!listeners || typeof window === 'undefined' || !window.removeEventListener) return;
+      window.removeEventListener('pointermove', listeners.move, listeners.options);
+      window.removeEventListener('pointerdown', listeners.down, listeners.options);
+      window.removeEventListener('pointerup', listeners.up, listeners.options);
+      window.removeEventListener('pointercancel', listeners.release, listeners.options);
+      window.removeEventListener('blur', listeners.release);
+      this.pointerListeners = null;
     }
 
     async prepareLayers() {
@@ -616,13 +652,27 @@ export function installSceneRuntime(createShaderCompiler) {
 
     setEffectUniforms(effect, previous, width, height, time, layer) {
       const gl = this.gl;
+      const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+      const pointer = this.pointer || { x: 0.5, y: 0.5, lastX: 0.5, lastY: 0.5, held: false, pressed: false };
       for (const [name, location] of effect.program.uniforms) {
         const definition = effect.uniforms[name]; const textureMatch = /^g_Texture(\d+)$/.exec(name);
         if (textureMatch) { const slot = Number(textureMatch[1]); const bound = this.boundTexture(effect, slot, previous, layer); gl.activeTexture(gl.TEXTURE0 + slot); gl.bindTexture(gl.TEXTURE_2D, bound.texture); gl.uniform1i(location, slot); continue; }
         const resolutionMatch = /^g_Texture(\d+)Resolution$/.exec(name);
         if (resolutionMatch) { const slot = Number(resolutionMatch[1]); const source = effect.samplers.has(slot) ? this.boundTexture(effect, slot, previous, layer) : { width: 1, height: 1 }; const w = source?.width || width; const h = source?.height || height; gl.uniform4f(location, w, h, 1 / Math.max(1, w), 1 / Math.max(1, h)); continue; }
+        const texelMatch = /^g_Texture(\d+)Texel$/.exec(name);
+        if (texelMatch) { const slot = Number(texelMatch[1]); const source = effect.samplers.has(slot) ? this.boundTexture(effect, slot, previous, layer) : { width: 1, height: 1 }; const w = source?.width || width; const h = source?.height || height; gl.uniform4f(location, 1 / Math.max(1, w), 1 / Math.max(1, h), w, h); continue; }
         if (name === 'g_Time') { gl.uniform1f(location, time); continue; }
-        if (name === 'g_ModelViewProjectionMatrix') { gl.uniformMatrix4fv(location, false, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])); continue; }
+        if (name === 'g_Frametime') { gl.uniform1f(location, Math.max(0, Math.min(0.1, this.frameDelta || 0))); continue; }
+        if (name === 'g_PointerPosition') { gl.uniform2f(location, pointer.x, pointer.y); continue; }
+        if (name === 'g_PointerPositionLast') { gl.uniform2f(location, pointer.lastX, pointer.lastY); continue; }
+        if (name === 'g_PointerState') { gl.uniform4f(location, pointer.held ? 1 : 0, pointer.held ? 1 : 0, pointer.pressed ? 1 : 0, 0); continue; }
+        if (['g_ModelViewProjectionMatrix', 'g_EffectTextureProjectionMatrixInverse', 'g_EffectTextureProjectionMatrix'].includes(name)) { gl.uniformMatrix4fv(location, false, identity); continue; }
+        if (name === 'g_TexelSize') { gl.uniform2f(location, 1 / Math.max(1, width), 1 / Math.max(1, height)); continue; }
+        if (name === 'g_TexelSizeHalf') { gl.uniform2f(location, 0.5 / Math.max(1, width), 0.5 / Math.max(1, height)); continue; }
+        if (name === 'g_Screen') { gl.uniform3f(location, width, height, width / Math.max(1, height)); continue; }
+        if (name === 'g_Alpha') { gl.uniform1f(location, 1); continue; }
+        if (name === 'g_Color') { gl.uniform3f(location, 1, 1, 1); continue; }
+        if (name === 'g_Color4') { gl.uniform4f(location, 1, 1, 1, 1); continue; }
         if (!definition) throw new Error(`effect ${effect.label} uses unrecognized uniform ${name}`);
         const value = this.constantValue(effect, definition, name); if (value === undefined) throw new Error(`effect ${effect.label} uniform ${name} has no value`);
         this.setNumericUniform(location, definition.type, value);
@@ -673,7 +723,9 @@ export function installSceneRuntime(createShaderCompiler) {
     clearColor() { const c = this.vec(this.general.clearcolor, [0, 0, 0]); return [c[0] || 0, c[1] || 0, c[2] || 0, 1]; }
 
     draw(time) {
-      const gl = this.gl; if (!gl) return; this.resize(); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const gl = this.gl; if (!gl) return;
+      this.frameDelta = this.lastDrawnAt === null ? 0 : Math.max(0, Math.min(0.1, time - this.lastDrawnAt)); this.lastDrawnAt = time;
+      this.resize(); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       for (const video of this.videos) { if (video.video.readyState >= 2) { gl.bindTexture(gl.TEXTURE_2D, video.texture); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video.video); } }
       const bg = this.clearColor(); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.clear(gl.COLOR_BUFFER_BIT);
       let completed = 0; const issues = [...(this.prepareIssues || [])];
@@ -697,6 +749,7 @@ export function installSceneRuntime(createShaderCompiler) {
       }
       for (const item of this.unsupportedRenderers || []) issues.push(`${item.object}: unsupported particle renderer ${item.systems.join('/')}`);
       this.totalFrames = completed; this.lastLayers = completed; this.issues = issues;
+      this.pointer.lastX = this.pointer.x; this.pointer.lastY = this.pointer.y; this.pointer.pressed = false;
     }
 
     frame(now) {
@@ -704,9 +757,9 @@ export function installSceneRuntime(createShaderCompiler) {
       if (document.hidden) {
         // Chromium stops rAF timers for occluded renderers. Keep a pending
         // callback so the same player resumes automatically when visible.
-        this.lastFrame = now; this.raf = requestAnimationFrame((time) => this.frame(time)); return;
+        this.lastFrame = now; this.lastDrawnAt = null; this.raf = requestAnimationFrame((time) => this.frame(time)); return;
       }
-      let delta = now - this.lastFrame; if (delta > 250) { this.started += delta; const resumedAt = (now - this.started) / 1000; for (const layer of this.particleLayers) layer.lastTime = resumedAt; delta = 0; }
+      let delta = now - this.lastFrame; if (delta > 250) { this.started += delta; const resumedAt = (now - this.started) / 1000; for (const layer of this.particleLayers) layer.lastTime = resumedAt; this.lastDrawnAt = null; this.pointer.lastX = this.pointer.x; this.pointer.lastY = this.pointer.y; delta = 0; }
       this.lastFrame = now; if (delta > 1.5 * this.expectedFrameMs() && delta > 0) this.droppedFrames += 1;
       const time = (now - this.started) / 1000; this.draw(time); this.drawnFrames = (this.drawnFrames || 0) + 1;
       if (now - this.tickAt >= 1000) { this.measuredFps = Math.round((this.drawnFrames || 0) * 10000 / (now - this.tickAt)) / 10; this.tickAt = now; this.drawnFrames = 0; }
@@ -714,14 +767,14 @@ export function installSceneRuntime(createShaderCompiler) {
     }
 
     expectedFrameMs() { return 1000 / Math.max(1, Number(this.options.refreshRate) || 60); }
-    pause() { this.paused = true; this.pauseStarted = performance.now(); cancelAnimationFrame(this.raf); return this.status(); }
-    resume() { if (!this.alive || !this.paused) return this.status(); const now = performance.now(); this.started += now - (this.pauseStarted || now); for (const layer of this.particleLayers) layer.lastTime = 0; this.paused = false; this.lastFrame = now; this.tickAt = now; this.drawnFrames = 0; this.raf = requestAnimationFrame((time) => this.frame(time)); return this.status(); }
-    status() { return { version: '0.5.0', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, effects: { ...this.effectStats }, backend: 'livewall-scene-gl', quality: 'native-realtime', issues: this.issues || [], lastError: this.lastError }; }
-    destroy() { this.alive = false; cancelAnimationFrame(this.raf); for (const item of this.videos) { try { item.video.pause(); } catch {} URL.revokeObjectURL(item.url); } for (const p of this.programs.values()) Promise.resolve(p).then((x) => x?.program && this.gl?.deleteProgram(x.program)).catch(() => {}); for (const program of this.effectPrograms) { try { this.gl?.deleteProgram(program.program); } catch {} } for (const target of [...this.renderTargets]) this.deleteRenderTarget(target); for (const t of this.textures.values()) Promise.resolve(t).then((x) => x?.texture && this.gl?.deleteTexture(x.texture)).catch(() => {}); try { if (this.presentProgram) this.gl?.deleteProgram(this.presentProgram.program); if (this.effectBuffer) this.gl?.deleteBuffer(this.effectBuffer); if (this.screenBuffer) this.gl?.deleteBuffer(this.screenBuffer); } catch {} this.videos.clear(); this.textures.clear(); this.programs.clear(); this.effectPrograms.clear(); this.layers = []; this.particleLayers = []; }
+    pause() { this.paused = true; this.pauseStarted = performance.now(); this.lastDrawnAt = null; this.pointer.pressed = false; this.pointer.lastX = this.pointer.x; this.pointer.lastY = this.pointer.y; cancelAnimationFrame(this.raf); return this.status(); }
+    resume() { if (!this.alive || !this.paused) return this.status(); const now = performance.now(); this.started += now - (this.pauseStarted || now); for (const layer of this.particleLayers) layer.lastTime = 0; this.paused = false; this.lastFrame = now; this.lastDrawnAt = null; this.pointer.lastX = this.pointer.x; this.pointer.lastY = this.pointer.y; this.tickAt = now; this.drawnFrames = 0; this.raf = requestAnimationFrame((time) => this.frame(time)); return this.status(); }
+    status() { return { version: '0.6.0', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', issues: this.issues || [], lastError: this.lastError }; }
+    destroy() { this.alive = false; this.detachPointer(); cancelAnimationFrame(this.raf); for (const item of this.videos) { try { item.video.pause(); } catch {} URL.revokeObjectURL(item.url); } for (const p of this.programs.values()) Promise.resolve(p).then((x) => x?.program && this.gl?.deleteProgram(x.program)).catch(() => {}); for (const program of this.effectPrograms) { try { this.gl?.deleteProgram(program.program); } catch {} } for (const target of [...this.renderTargets]) this.deleteRenderTarget(target); for (const t of this.textures.values()) Promise.resolve(t).then((x) => x?.texture && this.gl?.deleteTexture(x.texture)).catch(() => {}); try { if (this.presentProgram) this.gl?.deleteProgram(this.presentProgram.program); if (this.effectBuffer) this.gl?.deleteBuffer(this.effectBuffer); if (this.screenBuffer) this.gl?.deleteBuffer(this.screenBuffer); } catch {} this.videos.clear(); this.textures.clear(); this.programs.clear(); this.effectPrograms.clear(); this.layers = []; this.particleLayers = []; }
   }
 
   const previous = window[KEY]; if (previous?.runtime) { try { previous.destroy?.(); } catch {} }
   const runtime = new SceneRuntime();
-  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.5.0-effects.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
-  return { version: '0.5.0', installed: true, build: '0.5.0-effects.1' };
+  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.6.0-cursor.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
+  return { version: '0.6.0', installed: true, build: '0.6.0-cursor.1' };
 }

@@ -1,7 +1,7 @@
 /** Browser-side runtime. This function is serialized and injected through CDP. */
 export function installCodexLiveWall(initialConfig) {
   const KEY = '__CODEX_LIVEWALL__';
-  const VERSION = '0.5.0';
+  const VERSION = '0.6.0';
   window[KEY]?.destroy?.();
 
   let config = { ...initialConfig };
