@@ -2,7 +2,14 @@
 
 原生高帧率动态壁纸引擎，为 Windows 版 Codex Desktop 提供 **Video、Scene、Web** 三类 Wallpaper Engine 壁纸。它直接播放原始视频、用自有 WebGL2 运行时绘制基础 Scene、在隔离 Chromium 中实时运行原始 Web 项目；不修改官方 Codex 安装包，不依赖其他换肤软件。
 
-当前版本 **0.4.0**。Video 与 Native Glass 保持 v0.2.0 的质量基线；本版在 v0.3.0 的 Scene/Web 基础上加入原创 Scene 效果翻译器、单通道效果链、多通道 FBO 与全屏后处理。覆盖范围、质量路径和仍有缺口的能力在下方及 [兼容性矩阵](docs/COMPATIBILITY.md) 中逐项公开。
+当前版本 **0.5.0**。本版在 v0.4.0 的原创 Scene 效果栈基础上加入普通 Codex 图标启动器与会话守卫：点击同外观的 Codex 图标会启动可注入的官方 Codex；从普通入口误启动不带调试端口的实例时，守卫会拉起或切回带背景的受管窗口并关闭空白重复实例。实现不依赖 Codex++。
+
+## v0.5.0 启动体验
+
+- `scripts/install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 会备份原桌面 `ChatGPT.lnk`，再让同名同图标快捷方式调用 LiveWall 启动器；同时在当前用户开始菜单创建 Codex 启动项，并更新 LiveWall 自己的桌面控制台与启动项快捷方式。修改的是用户快捷方式和 LiveWall 专用配置，不改官方 WindowsApps、app.asar 或签名。
+- 点击 Codex 图标时，`scripts/start.ps1` 启动控制器并通知 `scripts/codex-guard.ps1`；守卫直接运行官方 Microsoft Store 包的 `ChatGPT.exe`，参数只在本机回环调试并指向持久化的 LiveWall 配置目录，因此登录状态和会话历史继续保留。
+- 守卫识别所有带窗口的官方 Codex 主进程。已有受管窗口时，出现普通重复实例会关闭该重复进程、将带背景窗口切回前台；没有受管窗口时，会先拉起受管实例并等端口就绪，再关闭普通实例。首次从普通入口启动可能需要短暂重开一次，这是官方进程未带调试参数时恢复注入的唯一可靠方式。
+- `Stop.cmd` 同时停止控制器和守卫并移除注入层；受管 Codex 窗口本身可继续使用，重新点击 LiveWall Codex 图标会再次启动服务与背景。守卫、启动器和安装器不引用 Codex++、不启动它，也不把它作为依赖。
 
 ## v0.4.0 有什么不同
 
@@ -16,7 +23,7 @@
 
 ## 下载与安装
 
-1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.4.0-win-x64.zip** 与同名 .sha256 文件。旧的 v0.3.0/v0.2.0 资产保留；Release 是普通用户的下载入口。
+1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.5.0-win-x64.zip** 与同名 .sha256 文件。旧的 v0.4.0/v0.3.0/v0.2.0 资产保留；Release 是普通用户的下载入口。
 2. 校验 ZIP 的 SHA-256。
 3. 解压后双击 **Start.cmd**。ZIP 内置官方 Node.js 22.23.1，无需 npm 或管理员权限。
 4. 管理面板位于 http://127.0.0.1:47878/ 。双击 **Stop.cmd** 暂停并移除所有注入层、恢复官方界面。
@@ -79,9 +86,9 @@
     npm test
     npm start
 
-使用系统 Node 22+ 做单元测试；交付包内置 Node 22.23.1。构建脚本为 scripts/build-release.ps1，默认读取 dist/.node-cache 中的官方 Node ZIP 并校验其 SHA-256。
+使用系统 Node 22+ 做单元测试；交付包内置 Node 22.23.1。构建脚本为 scripts/build-release.ps1，默认读取 dist/.node-cache 中的官方 Node ZIP 并校验其 SHA-256。安装或升级后运行 `scripts\install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 更新当前用户的图标和守卫；原桌面 ChatGPT 快捷方式保存在 `%LOCALAPPDATA%\CodexLiveWall\backups`。
 
-测试覆盖配置校验与持久化、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数语法与无动态求值、已验证 pass 图白名单、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性。v0.4.0 共 20 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
+测试覆盖配置校验与持久化、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数语法与无动态求值、已验证 pass 图白名单、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.5.0 共 23 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
 
 ## 研究与独立实现
 

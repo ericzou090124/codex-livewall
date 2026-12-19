@@ -1,5 +1,15 @@
 $ErrorActionPreference = 'Stop'
 $homeDir = if ($env:CODEX_LIVEWALL_HOME) { $env:CODEX_LIVEWALL_HOME } else { Join-Path $env:LOCALAPPDATA 'CodexLiveWall' }
+$guardLock = Join-Path $homeDir 'guard.lock'
+$guardRequest = Join-Path $homeDir 'guard.launch'
+if (Test-Path -LiteralPath $guardLock) {
+  try {
+    $guard = Get-Content -LiteralPath $guardLock -Raw | ConvertFrom-Json
+    Stop-Process -Id ([int]$guard.pid) -Force -ErrorAction SilentlyContinue
+  } catch {}
+  Remove-Item -LiteralPath $guardLock -Force -ErrorAction SilentlyContinue
+}
+Remove-Item -LiteralPath $guardRequest -Force -ErrorAction SilentlyContinue
 $lockFile = Join-Path $homeDir 'service.lock'
 if (-not (Test-Path -LiteralPath $lockFile)) { Write-Output 'Codex LiveWall is not running.'; exit 0 }
 $lock = Get-Content -LiteralPath $lockFile -Raw | ConvertFrom-Json

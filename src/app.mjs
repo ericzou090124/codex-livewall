@@ -10,7 +10,7 @@ import { scanWallpaperLibrary } from './library.mjs';
 import { VERSION } from './paths.mjs';
 
 const CHUNK_BYTES = 256 * 1024;
-const SCENE_RUNTIME_BUILD = '0.4.0-effects.1';
+const SCENE_RUNTIME_BUILD = '0.5.0-effects.1';
 const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' };
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
@@ -203,7 +203,7 @@ export class LiveWallService {
       return { ...base, ...(detail || {}), activeId: ext.id, type: 'scene', backend: detail?.backend || 'livewall-scene-gl', quality: detail?.quality || 'native-realtime', paused: detail?.paused ?? ext.paused, hidden: false, transitioning: false, loopScheduled: false, cacheIds: base.cacheIds || [], lastReason: ext.reason, lastError: detail?.lastError || lastError, measuredFps: detail?.measuredFps || 0, totalFrames: detail?.drawnFrames ?? null, droppedFrames: detail?.droppedFrames ?? null };
     }
     const session = this.webSessions.get(ext.sessionId);
-    return { ...base, type: 'web', version: '0.4.0', activeId: ext.id, cacheIds: base.cacheIds || [], paused: ext.paused, hidden: false, transitioning: false, loopScheduled: false, mode: base.mode || 'livewall', fit: this.configStore.value.fit, currentTime: metrics.time || 0, duration: 0, videoWidth: metrics.width || 0, videoHeight: metrics.height || 0, readyState: detail?.readyState === 'complete' ? 4 : 2, measuredFps: metrics.fps || 0, totalFrames: metrics.frames ?? null, droppedFrames: 0, lastReason: ext.reason, lastError, backend: 'isolated-chromium-oopif', quality: 'native-web', web: detail || null, diagnostics: session ? { errors: [...session.errors, ...session.consoleErrors], requests: session.requests } : null };
+    return { ...base, type: 'web', version: '0.5.0', activeId: ext.id, cacheIds: base.cacheIds || [], paused: ext.paused, hidden: false, transitioning: false, loopScheduled: false, mode: base.mode || 'livewall', fit: this.configStore.value.fit, currentTime: metrics.time || 0, duration: 0, videoWidth: metrics.width || 0, videoHeight: metrics.height || 0, readyState: detail?.readyState === 'complete' ? 4 : 2, measuredFps: metrics.fps || 0, totalFrames: metrics.frames ?? null, droppedFrames: 0, lastReason: ext.reason, lastError, backend: 'isolated-chromium-oopif', quality: 'native-web', web: detail || null, diagnostics: session ? { errors: [...session.errors, ...session.consoleErrors], requests: session.requests } : null };
   }
 
   async readRuntime() {

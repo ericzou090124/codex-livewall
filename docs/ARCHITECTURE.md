@@ -1,4 +1,4 @@
-# Codex LiveWall v0.4.0 架构
+# Codex LiveWall v0.5.0 架构
 
 ## 运行拓扑
 
@@ -47,3 +47,11 @@ CDP Fetch 在隔离目标里截获 livewall.local 请求，由 controller 按项
 ## 网页控制台
 
 src/ui/app.js 提供 Video/Scene/Web 类型筛选、原生可播/实验性/已就绪筛选、后端/质量/分辨率/帧率读数、显式阻塞项与不可用按钮。静态资源由同一回环 server 提供，新增 polish.css 仅扩展可读性与类型徽章。
+
+## Codex 启动器与会话守卫
+
+- `scripts/start.ps1` 负责控制器与守卫解耦启动：控制器继续只监听回环端口；守卫是独立隐藏 PowerShell 进程，持有 `%LOCALAPPDATA%\CodexLiveWall\guard.lock`，`guard.launch` 文件用于已运行守卫的唤醒请求。
+- `scripts/codex-guard.ps1` 只调用当前用户官方 Microsoft Store `OpenAI.Codex` 包内的 `ChatGPT.exe`，使用 `--remote-debugging-address=127.0.0.1 --remote-debugging-port=<config>` 和专用持久化 `cdp-profile`。普通系统聊天或 Codex++ 都不是它的启动目标。
+- 每 1.2 秒检查回环端口与有主窗口的 `ChatGPT` 主进程。端口未就绪且出现普通官方 Codex 实例时，先启动受管实例并等待 `/json/version`，再仅对先前捕获的普通 PID 调用 `CloseMainWindow`，超时后终止残留 PID，最后激活受管窗口。端口已就绪时，额外普通实例被关闭并把既有受管窗口带到前台。
+- 守卫不因用户手动关闭受管 Codex 就无限重开；只有显式启动请求或新普通官方实例出现时才拉起。`Stop.cmd` 先终止守卫、删除锁与请求，再调用控制器停止 API，避免停止后自动恢复。
+- `scripts/install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 是用户态安装入口：备份原 `ChatGPT.lnk`，从官方 exe 提取图标到 LiveWall 数据目录，再写当前用户桌面/开始菜单/启动项快捷方式。不写 HKLM，不改 WindowsApps、app.asar、签名、API Key 或 Base URL。

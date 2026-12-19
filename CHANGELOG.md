@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0 — 2026-12-19
+
+### Added
+
+- LiveWall-owned Codex launcher and session guard (`scripts/start.ps1`, `scripts/codex-guard.ps1`) for the official Microsoft Store Codex executable. The ordinary-looking Codex desktop shortcut can start the verified loopback debugging session without Codex++ or protected-app modification.
+- Guard policy detects normal Codex instances launched without the LiveWall port. With no managed session it starts the official executable with LiveWall's persistent profile, waits for the loopback endpoint, closes only the plain duplicate, and focuses the managed window. If a managed session already exists it rejects duplicate plain windows and restores the managed window to foreground.
+- Shortcut installer option `-TakeOverCodexIcon` backs up the existing desktop `ChatGPT.lnk`, reuses the official Codex icon, creates a user Start-menu Codex launcher, and updates LiveWall's own desktop/startup shortcuts. `-RestartService` applies the upgrade atomically.
+- `Stop.cmd` now stops the guard before shutting down the controller, preventing a stopped LiveWall session from being relaunched by the monitor.
+- Launcher policy tests cover idle, explicit launch, normal-entry takeover, duplicate takeover and focus-existing paths; independence checks assert that launcher scripts contain no Codex++ references.
+
+### Compatibility
+
+- `warmAllVideos=true`, 300-second random rotation and config schema remain unchanged. Runtime version is reported as 0.5.0 by controller, Scene, Web, client and UI.
+- Existing v0.4.0 Scene/Web/Video capability matrix is unchanged: 24 native (Video 13, Scene 8, Web 3), 41 experimental Scene.
+- 23 automated tests pass. Public v0.2.0, v0.3.0 and v0.4.0 tags/assets remain unchanged.
+
 ## 0.4.0 — 2026-12-19
 
 ### Added
