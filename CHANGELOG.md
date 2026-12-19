@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.12.0 — 2026-12-19
+
+### Fixed
+
+- Particle `alphafade` now follows Wallpaper Engine's documented lifetime-fraction semantics instead of treating values as seconds. Fade-in completes at `fadeintime × lifetime`; fade-out starts at `fadeouttime × lifetime` and reaches zero at death. Missing editor fields default to 10% fade-in and fade-out starting at 90%.
+- This fixes abrupt natural-light changes in `3625682624 / Frieren - Vertical Monitor`: its two light-shaft particle systems use lifetime 8–20 second particles with `fadeintime: 0.1` and omitted `fadeouttime`. Previously LiveWall used a 0.1 second fade-in and a zero-length fade-out, then removed each shaft while it was still fully bright. They now fade over 0.8–2 seconds at both ends.
+- Runtime status exposes particle fade energy for diagnosis. Unit tests use the public documentation's 5-second example (fade-in 0.2, fade-out start 0.7) plus missing-field defaults, the actual light-shaft lifetimes and boundary/clamp cases.
+
+### Device verification
+
+- Isolated headless Chromium sampled 64 points over 16 seconds: alpha energy rose smoothly from 4.000 to 5.000 and fell from 5.000 to 4.000 instead of jumping only at spawn/death; CPU 0.20 ms, `issues=[]`.
+- Official Codex WebGL2 after live deployment: 55 samples over about 19.2 simulated seconds, 56.8–60.0 FPS, CPU maximum 0.31 ms, estimated GPU 8.41 MiB, zero errors. Smooth examples: 30.334 s `4.442/6` → 31.138 s `5.080/6`; 33.138 s `4.875/5` → 34.738 s `4.072/5`; 44.742 s `4.000/6` → 46.755 s `6.000/6`.
+- 55 automated tests pass. The user-requested immediate deployment interrupted the in-progress v0.11.0 overnight run at 106 samples; partial evidence is preserved and a fresh long soak is required for v0.12.0.
+
 ## 0.11.0 — 2026-12-19
 
 ### Fixed

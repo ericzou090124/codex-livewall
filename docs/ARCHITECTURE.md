@@ -1,4 +1,9 @@
-# Codex LiveWall v0.11.0 架构
+# Codex LiveWall v0.12.0 架构
+
+## v0.12.0 粒子 Alpha fade 语义
+
+- `src/particle-math.mjs` 将 `alphafade.fadeintime` 解释为淡入完成位置、`fadeouttime` 解释为淡出开始位置，两者均为寿命比例而非秒。缺省分别为 0.1 和 0.9；淡出持续到归一化年龄 1 并归零。
+- 运行时把该原创纯函数注入粒子绘制；`status().particleFade` 暴露层数、粒子数、透明度能量与模拟时间用于连续采样。该修复只纠正时间和透明度语义，不改变原贴图、颜色、运动、数量或 60 FPS/资源预算。
 
 ## v0.11.0 缓存保护修正
 

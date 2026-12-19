@@ -6,13 +6,14 @@ import { installCodexLiveWall } from './client-runtime.js';
 import { installSceneRuntime } from './scene-runtime.js';
 import { sceneShaderCompiler } from './scene-shader.mjs';
 import { createSceneTextRuntime } from './scene-text.mjs';
+import { createSceneParticleMath } from './particle-math.mjs';
 import { prepareWebPackage, readWebAsset, WEB_ASSET_ORIGIN } from './web-package.mjs';
 import { scanWallpaperLibrary } from './library.mjs';
 import { VERSION } from './paths.mjs';
 import { CacheGovernor, CircuitBreaker, MIB, RESOURCE_LIMITS } from './resource-governor.mjs';
 
 const CHUNK_BYTES = 256 * 1024;
-const SCENE_RUNTIME_BUILD = '0.11.0-cache.1';
+const SCENE_RUNTIME_BUILD = '0.12.0-fade.1';
 const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' };
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
@@ -200,7 +201,7 @@ export class LiveWallService {
   async injectRuntime() {
     const config = this.runtimeConfig(this.configStore.value);
     const result = await this.connection.evaluate(`(${installCodexLiveWall.toString()})(${JSON.stringify(config)})`);
-    const scene = await this.connection.evaluate(`(${installSceneRuntime.toString()})(${sceneShaderCompiler.toString()},${createSceneTextRuntime.toString()})`);
+    const scene = await this.connection.evaluate(`(${installSceneRuntime.toString()})(${sceneShaderCompiler.toString()},${createSceneTextRuntime.toString()},${createSceneParticleMath.toString()})`);
     this.runtimeInjected = true; this.delivered.clear(); this.external = null; this.webSessions.clear(); this.videoRuntime = result; this.lastRuntime = result;
     this.log(`renderer runtimes injected (video ${result.version}, scene ${scene.version}, mode ${result.mode})`); return result;
   }

@@ -5,11 +5,12 @@
  * has no imports: all resources arrive as immutable bytes and are decoded in
  * the Codex renderer, where Chromium provides the GPU and image codecs.
  */
-export function installSceneRuntime(createShaderCompiler, createTextRuntime) {
+export function installSceneRuntime(createShaderCompiler, createTextRuntime, createParticleMath) {
   const KEY = '__CODEX_LIVEWALL_SCENE__';
   const GL = WebGL2RenderingContext;
   const shaderCompiler = typeof createShaderCompiler === 'function' ? createShaderCompiler() : null;
   const textRuntime = typeof createTextRuntime === 'function' ? createTextRuntime() : null;
+  const particleMath = typeof createParticleMath === 'function' ? createParticleMath() : null;
   // Wallpaper Engine samples Scene pointer feedback at 60 Hz. Keeping that
   // cadence avoids frame-rate dependent pointer deltas and shader decay.
   const POINTER_SAMPLE_SECONDS = 1 / 60;
@@ -253,6 +254,12 @@ export function installSceneRuntime(createShaderCompiler, createTextRuntime) {
         maxCpuFrameMs: Math.round(this.maxCpuFrameMs * 100) / 100, slowFrames: this.slowFrames, slowStreak: this.slowStreak, maxSlowFrames: this.limits.maxSlowFrames,
         overBudget: this.overBudget, framesDrawn: this.totalDrawFrames, framesSkipped: this.framesSkipped,
       };
+    }
+
+    particleFadeStatus() {
+      const layers = this.particleLayers || []; if (!layers.length) return null; let count = 0; let alphaEnergy = 0; let simTime = 0;
+      for (const layer of layers) { simTime = Math.max(simTime, layer.simTime || 0); const override = layer.object.instanceoverride || {}; const opacity = this.number(override.alpha ?? layer.object.alpha, 1); for (const particle of layer.particles) { count += 1; alphaEnergy += this.particleAlpha(layer, particle) * opacity; } }
+      return { layers: layers.length, count, alphaEnergy: Math.round(alphaEnergy * 1000) / 1000, simTime: Math.round(simTime * 1000) / 1000 };
     }
 
     async init() {
@@ -861,7 +868,7 @@ void main(){
 
     particleAlpha(layer, p) {
       let alpha = p.alpha; const ops = layer.operators;
-      const fade = ops.get('alphafade'); if (fade) { const fadeIn = this.number(fade.fadeintime, 0); const fadeOut = this.number(fade.fadeouttime, 0); if (fadeIn > 0) alpha *= Math.min(1, p.age / Math.max(0.0001, fadeIn)); if (fadeOut > 0) alpha *= Math.min(1, Math.max(0, p.life - p.age) / Math.max(0.0001, fadeOut)); }
+      const fade = ops.get('alphafade'); if (fade && particleMath) alpha *= particleMath.alphaFade(p.age, p.life, fade);
       const oscillate = ops.get('oscillatealpha'); if (oscillate) { const frequency = this.randomBetween(() => p.scaleOsc, this.number(oscillate.frequencymin, 0.5), this.number(oscillate.frequencymax, oscillate.frequencymin ?? 1.2)); const wave = 0.5 + 0.5 * Math.sin(layer.simTime * Math.PI * 2 * frequency + p.frequencyAlpha); alpha *= this.randomBetween(() => wave, this.number(oscillate.scalemin, 0.7), this.number(oscillate.scalemax, 1)); }
       return Math.max(0, Math.min(1, alpha));
     }
@@ -1135,7 +1142,7 @@ void main(){
     expectedFrameMs() { return this.frameIntervalMs; }
     pause() { this.paused = true; this.pauseStarted = performance.now(); this.lastDrawnAt = null; this.resetPointerSampling(); cancelAnimationFrame(this.raf); return this.status(); }
     resume() { if (!this.alive || !this.paused || this.destroyed) return this.status(); const now = performance.now(); this.started += now - (this.pauseStarted || now); for (const layer of this.particleLayers) layer.lastTime = 0; this.paused = false; this.lastFrame = now; this.nextFrameAt = 0; this.lastDrawAt = 0; this.lastDrawnAt = null; this.slowStreak = 0; this.overBudget = false; this.resetPointerSampling(); this.tickAt = now; this.drawnFrames = 0; this.raf = requestAnimationFrame((time) => this.frame(time)); return this.status(); }
-    status() { return { version: '0.11.0', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', fit: this.options.fit || 'cover', ambientBackdrop: Boolean(this.ambientTargets), paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, totalDrawFrames: this.totalDrawFrames, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, shapeLayers: this.layers.filter((layer) => layer.type === 'shape').length, textLayers: this.layers.filter((layer) => layer.type === 'text').length, textUpdates: this.textUpdates, textKinds: this.layers.filter((layer) => layer.type === 'text').map((layer) => layer.profile), ropeTrails: this.particleLayers.filter((layer) => layer.renderer === 'ropetrail').length, ropeTrailParticles: this.particleLayers.filter((layer) => layer.renderer === 'ropetrail').reduce((sum, layer) => sum + layer.particles.length, 0), ropeTrailPoints: this.particleLayers.filter((layer) => layer.renderer === 'ropetrail').reduce((sum, layer) => sum + layer.particles.reduce((count, particle) => count + (particle.trail?.length || 0), 0), 0), ropeTrailSegments: this.particleLayers.filter((layer) => layer.renderer === 'ropetrail').reduce((sum, layer) => sum + (layer.renderedSegments || 0), 0), parentedLayers: [...this.transformCache.keys()].filter((object) => object.parent !== undefined && object.parent !== null).length, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', memory: this.memoryStatus(), governance: this.governanceStatus(), overBudget: this.overBudget, issues: this.issues || [], lastError: this.lastError }; }
+    status() { return { version: '0.12.0', id: this.options.id || null, type: 'scene', mode: 'native-webgl2', fit: this.options.fit || 'cover', ambientBackdrop: Boolean(this.ambientTargets), paused: this.paused, hidden: document.hidden, width: this.canvas.width, height: this.canvas.height, readyState: this.readyState, measuredFps: this.measuredFps, drawnFrames: this.drawnFrames || 0, totalDrawFrames: this.totalDrawFrames, droppedFrames: this.droppedFrames, objects: this.scene?.objects?.length || 0, renderedLayers: this.lastLayers || 0, shapeLayers: this.layers.filter((layer) => layer.type === 'shape').length, textLayers: this.layers.filter((layer) => layer.type === 'text').length, textUpdates: this.textUpdates, textKinds: this.layers.filter((layer) => layer.type === 'text').map((layer) => layer.profile), particleFade: this.particleFadeStatus(), ropeTrails: this.particleLayers.filter((layer) => layer.renderer === 'ropetrail').length, ropeTrailParticles: this.particleLayers.filter((layer) => layer.renderer === 'ropetrail').reduce((sum, layer) => sum + layer.particles.length, 0), ropeTrailPoints: this.particleLayers.filter((layer) => layer.renderer === 'ropetrail').reduce((sum, layer) => sum + layer.particles.reduce((count, particle) => count + (particle.trail?.length || 0), 0), 0), ropeTrailSegments: this.particleLayers.filter((layer) => layer.renderer === 'ropetrail').reduce((sum, layer) => sum + (layer.renderedSegments || 0), 0), parentedLayers: [...this.transformCache.keys()].filter((object) => object.parent !== undefined && object.parent !== null).length, effects: { ...this.effectStats }, pointer: { x: this.pointer.x, y: this.pointer.y, held: this.pointer.held }, backend: 'livewall-scene-gl', quality: 'native-realtime', memory: this.memoryStatus(), governance: this.governanceStatus(), overBudget: this.overBudget, issues: this.issues || [], lastError: this.lastError }; }
     destroy() {
       if (this.destroyed) return; this.destroyed = true; this.alive = false; this.paused = true; this.detachPointer(); cancelAnimationFrame(this.raf);
       for (const item of this.videos) { try { item.video.pause(); } catch {} try { URL.revokeObjectURL(item.url); } catch {} }
@@ -1157,6 +1164,6 @@ void main(){
 
   const previous = window[KEY]; if (previous?.runtime) { try { previous.destroy?.(); } catch {} }
   const runtime = new SceneRuntime();
-  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.11.0-cache.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); runtime.libraryBytes = 0; if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
-  return { version: '0.11.0', installed: true, build: '0.11.0-cache.1' };
+  window[KEY] = { runtime, SceneRuntime, parsePackage, parseTexture, lz4, build: '0.12.0-fade.1', destroy() { for (const player of runtime.players.values()) player.destroy(); runtime.players.clear(); runtime.library.clear(); runtime.uploads.clear(); runtime.libraryBytes = 0; if (window[KEY]?.runtime === runtime) delete window[KEY]; } };
+  return { version: '0.12.0', installed: true, build: '0.12.0-fade.1' };
 }
