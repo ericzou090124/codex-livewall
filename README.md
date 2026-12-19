@@ -2,7 +2,14 @@
 
 原生高帧率动态壁纸引擎，为 Windows 版 Codex Desktop 提供 **Video、Scene、Web** 三类 Wallpaper Engine 壁纸。它直接播放原始视频、用自有 WebGL2 运行时绘制基础 Scene、在隔离 Chromium 中实时运行原始 Web 项目；不修改官方 Codex 安装包，不依赖其他换肤软件。
 
-当前版本 **0.12.0**。它修复粒子透明度与尺寸/颜色生命周期语义、动画 Scene 纹理和缓存/隐藏 Web 治理，并把原生能力扩展到 4× 下采样 Under 模糊、13×13 Overlay 光线、带遮罩的方向抖动及 4200 容量的受限 Scene。
+当前版本 **0.13.0**。它在 v0.12.0 的 Scene、缓存和动画修复之上，新增显式 Web 交互模式与静音 Web Audio 分析路由。
+
+## v0.13.0 Web 交互与静音音频响应
+
+- 管理面板新增默认关闭的“Web 壁纸交互模式”。开启后，只有当前活动的原生 Web 隔离 iframe 会临时覆盖 Codex 并接收作者界面的指针输入；从独立的管理页关闭开关后立即恢复 Native Glass 层级。Video、Scene 或未激活 Web 时不会覆盖 Codex。
+- 官方 OOPIF 真机验证：开启时 iframe 为 `pointer-events:auto`、父页面命中测试返回隔离 iframe，父窗口级真实按压/释放使作者 `btn-play` 收到点击（`clicks=1`）；关闭后恢复 `pointer-events:none` 与 `z-index:-1`，同样点击不再到达作者界面。
+- Web Audio 输出去向改经零增益静音箱，分析器仍位于信号链中；只有被作者 `createMediaElementSource` 捕获的媒体才解除静音供分析，普通媒体继续静音。当前随机片段 `paper_plane.webm` 自身读回为零能量；同一作者上下文中的 440 Hz 实时测试信号使 128 点分析器得到能量 `1347`、峰值 `255`，同时静音箱增益保持 `0`，证明分析链路可用且无可听输出路径。
+- ES module 专用导入桥、可听音频输出与外网跨域接口仍是明确边界；交互模式为显式选择，不会默认拦截 Codex 输入。66/66 自动化测试通过。
 
 ## v0.12.0 自然光与粒子淡出修复
 
@@ -99,7 +106,7 @@
 
 ## 下载与安装
 
-1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.12.0-win-x64.zip** 与同名 .sha256 文件。旧版本资产保留；Release 是普通用户的下载入口。
+1. 从 GitHub Releases 下载最新 **CodexLiveWall-0.13.0-win-x64.zip** 与同名 .sha256 文件。旧版本资产保留；Release 是普通用户的下载入口。
 2. 校验 ZIP 的 SHA-256。
 3. 解压后双击 **Start.cmd**。ZIP 内置官方 Node.js 22.23.1，无需 npm 或管理员权限。
 4. 如希望普通桌面/开始菜单 Codex 图标也启动带背景的受管会话，可显式双击 **Install.cmd**。它会备份当前用户原快捷方式、提取官方 Codex 图标并重写桌面 `ChatGPT.lnk`、桌面与 Startup 的 `Codex LiveWall.lnk`、用户开始菜单 `Codex.lnk`；这一步不会在下载或解压时自动发生。
@@ -112,7 +119,7 @@
 - 当前壁纸、类型、后端、质量路径、实测回调帧率、画质尺寸、轮换状态和当前预加载数。
 - 全部 65 个本地项目的类型计数；可按 **视频 / 场景 / 网页** 与 **原生可播 / 实验性 / 已就绪** 筛选或搜索。
 - 场景卡片展示 PKGV 版本、图像层与粒子系统数；实验项目显示具体 blocker，例如 “25 effect reference(s) · 3 text layer(s)”，按钮禁用，避免静默降级。
-- 统一控制暂停/继续、下一条、重新扫描、300 秒间隔、随机/顺序、自定义列表、切换淡化与 Native Glass 压暗。
+- 统一控制暂停/继续、下一条、重新扫描、300 秒间隔、随机/顺序、自定义列表、切换淡化、Native Glass 压暗与默认关闭的 Web 交互模式。
 - 系统面板展示当前后端、类型分布与已就绪/预算字节数。
 
 ## Video：保持 v0.2.0 基线
@@ -151,7 +158,7 @@
 - 实测三项：3828896000（原生 Canvas2D 落叶，1974×1254 画布持续变化）；3842894862（intro 与 loop 两个 2560×1690 视频就绪，intro 播放结束后自动切换为 loop，未见 console/runtime 错误）；3683176053（原 1920×1080 WebM MV 在本地 Range 响应后 readyState=4、静音自动播放，时钟与作者界面实时运行，资源请求 200/206，无 console/runtime 错误）。
 - 停止或切走时 iframe 导航到 about:blank 并移除，CDP 会话解绑、交付记录删除；下次进入重新建立，原工坊文件从未修改。
 
-**Web 边界：** 当前本地样本使用经典脚本与内联脚本；ES module 入口会明确报需专用导入桥，不会静默显示白页。为保持 Codex 可操作，壁纸层 pointer-events:none，作者播放器里的后续手动切歌/拖进度目前不能直接点击；媒体默认静音，所以依赖真实系统音频的频谱监听不承诺完整。外网 API、跨域 fetch 与依赖用户登录态的 Web 项目未列入原生验证集。
+**Web 边界：** 当前本地样本使用经典脚本与内联脚本；ES module 入口会明确报需专用导入桥，不会静默显示白页。默认壁纸层 `pointer-events:none`，保持 Codex 可直接操作；在管理面板显式开启 Web 交互模式后，隔离 iframe 可接收作者按钮的真实指针输入，关闭后立即恢复。媒体默认静音，Web Audio 分析器可通过零增益静音箱接收信号；可听音频输出、外网 API、依赖用户登录态或外部跨域策略的 Web 项目未列入原生验证集。
 
 ## 统一轮换、预加载与恢复
 
@@ -167,7 +174,7 @@
 
 使用系统 Node 22+ 做单元测试；交付包内置 Node 22.23.1。构建脚本为 scripts/build-release.ps1，默认读取 dist/.node-cache 中的官方 Node ZIP 并校验其 SHA-256。安装或升级后运行 `scripts\install-shortcuts.ps1 -TakeOverCodexIcon -RestartService` 更新当前用户的图标和守卫；原桌面 ChatGPT 快捷方式保存在 `%LOCALAPPDATA%\CodexLiveWall\backups`。
 
-测试覆盖配置与缓存迁移、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数/atan2/纹理格式与 composite/overlay 语法、shape DIRECTDRAW 与可见性默认值、精确 pass 图白名单、cursorripple 反馈绑定、遮罩 shake、粒子容量边界、Web 宿主改写与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.12.0 共 65 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
+测试覆盖配置与缓存迁移、Web 交互开关、Video 扫描与大小限制、PKGV 索引与能力分类、效果翻译器的组合/if/数组/整数/atan2/纹理格式与 composite/overlay 语法、shape DIRECTDRAW 与可见性默认值、精确 pass 图白名单、cursorripple 反馈绑定、遮罩 shake、粒子容量边界、Web 宿主改写、静音 Web Audio 路由与安全路径解析、Video/Scene/Web 混合调度、Native Glass 独立性，以及启动守卫的 idle/显式启动/普通入口接管/重复实例策略与无 Codex++ 引用。v0.13.0 共 66 项自动化测试通过；`node scripts/report-compatibility.mjs` 可从只读盘点重现兼容矩阵；另有真机像素/截图证据保存在任务证据中，不把开发机路径或第三方素材塞进发布包。
 
 ## 研究与独立实现
 

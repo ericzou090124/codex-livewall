@@ -31,3 +31,29 @@ test('virtual asset resolver stays inside the project and reports media types', 
     assert.equal(readWebAsset(root, '../outside.txt'), null); assert.equal(readWebAsset(root, 'missing.webm'), null); assert.equal(webMime('x.webm'), 'video/webm'); assert.equal(webMime('x.unknown'), 'application/octet-stream');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('Web prelude reroutes Web Audio destinations through a zero-gain sink and marks captured media', () => {
+  const root = fixture(); try {
+    const prepared = prepareWebPackage({ sourcePath: path.join(root, 'index.html') });
+    const connections = [];
+    class FakeNode {
+      constructor(context, id) { this.context = context; this.id = id; }
+      connect(destination, ...args) { connections.push([this.id, destination.id, args.length]); return destination; }
+    }
+    class FakeGain extends FakeNode { constructor(context) { super(context, 'gain'); this.gain = { value: 1 }; } }
+    class FakeAudioContext {
+      constructor() { this.destination = new FakeNode(this, 'destination'); }
+      createGain() { return new FakeGain(this); }
+      createMediaElementSource(media) { this.media = media; return new FakeNode(this, 'source'); }
+    }
+    const fakeWindow = { AudioNode: FakeNode, AudioContext: FakeAudioContext };
+    new Function('window', 'requestAnimationFrame', 'document', prepared.prelude)(fakeWindow, () => 1, { querySelectorAll: () => [] });
+    const context = new fakeWindow.AudioContext(); const media = {}; context.createMediaElementSource(media); const analyser = new FakeNode(context, 'analyser');
+    assert.equal(media.__livewallAudioRouted, true);
+    assert.equal(analyser.connect(context.destination), context.__livewallSilentSink);
+    assert.equal(context.__livewallSilentSink.gain.value, 0);
+    assert.deepEqual(connections, [['gain', 'destination', 0], ['analyser', 'gain', 0]]);
+    assert.equal(fakeWindow.__LIVEWALL_WEB__.silentAudioRouting, true);
+    assert.deepEqual(fakeWindow.__LIVEWALL_WEB__.mediaRouting(), []);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

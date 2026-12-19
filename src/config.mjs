@@ -21,6 +21,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   deliveryPaceMs: 5,
   scanSeconds: 12,
   appearance: 'livewall',
+  webInteractive: false,
 });
 
 const NUMERIC_RANGES = {
@@ -47,6 +48,7 @@ export function normalizeConfig(input = {}, base = DEFAULT_CONFIG) {
   value.schemaVersion = 4;
   value.enabled = value.enabled !== false;
   value.warmAllVideos = value.warmAllVideos !== false;
+  value.webInteractive = value.webInteractive === true;
   for (const [key, [min, max]] of Object.entries(NUMERIC_RANGES)) {
     const number = Number(value[key]);
     if (!Number.isFinite(number)) throw new TypeError(`${key} must be a number`);

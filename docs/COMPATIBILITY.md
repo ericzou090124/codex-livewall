@@ -1,4 +1,4 @@
-# Codex LiveWall v0.12.0 兼容性矩阵
+# Codex LiveWall v0.13.0 兼容性矩阵
 
 > 由 `node scripts/report-compatibility.mjs` 从本机只读扫描生成；不会上传或修改工坊文件。原生项目才进入选择、轮换与预热。实验性项目保留在库中用于透明诊断，不执行近似回退。
 
@@ -89,9 +89,9 @@ Scene 原生判定 = 包内实际 shader 经无 `eval` 翻译器预处理 + 已�
 
 | Workshop ID | 标题 | 后端状态 | 质量路径 | 能力/缺口 |
 | --- | --- | --- | --- | --- |
-| 3842894862 | 恶龙咆哮——祀【抖音-洛雪星辰】 | native | 隔离 Chromium OOPIF 实时执行（native-web） | 原始资源实时运行；交互转发、系统音频输出与 ES module 导入桥仍是 W1 的边界 |
-| 3828896000 | 祀 | native | 隔离 Chromium OOPIF 实时执行（native-web） | 原始资源实时运行；交互转发、系统音频输出与 ES module 导入桥仍是 W1 的边界 |
-| 3683176053 | Aemeath - Wuthering Waves Player | native | 隔离 Chromium OOPIF 实时执行（native-web） | 原始资源实时运行；交互转发、系统音频输出与 ES module 导入桥仍是 W1 的边界 |
+| 3842894862 | 恶龙咆哮——祀【抖音-洛雪星辰】 | native | 隔离 Chromium OOPIF 实时执行（native-web） | 原始资源实时运行；可在管理页显式开启交互模式；Web Audio 分析走零增益静音汇；ES module 导入桥与可听输出未放行 |
+| 3828896000 | 祀 | native | 隔离 Chromium OOPIF 实时执行（native-web） | 原始资源实时运行；可在管理页显式开启交互模式；Web Audio 分析走零增益静音汇；ES module 导入桥与可听输出未放行 |
+| 3683176053 | Aemeath - Wuthering Waves Player | native | 隔离 Chromium OOPIF 实时执行（native-web） | 原始资源实时运行；可在管理页显式开启交互模式；Web Audio 分析走零增益静音汇；ES module 导入桥与可听输出未放行 |
 
 ## v0.6.0 原生 Scene 交互证据摘要
 
@@ -100,6 +100,12 @@ Scene 原生判定 = 包内实际 shader 经无 `eval` 翻译器预处理 + 已�
 | 3656628849 | `cursorripple` 3 pass（apply force → simulate → combine，双 512×327 持久反馈目标）→ `godrays` 5 pass；官方 Codex 渲染器实时 WebGL2 | 约 215–240 回调 FPS，8 个效果 pass，`issues=[]`；静置时两个反馈目标全零；指针路径后 `_rt_EightBuffer2` 从零升到 111,011 个非零字节、52,992 个非零像素（峰值 234/255），180 ms 后仍有 144,116 个非零字节、74,986 个非零像素；静止点击脉冲也产生非零力场；画布截图可见脸部/眼睛周围的折射水波，释放后自然衰减 |
 
 ## v0.12.0 新增准入证据
+
+## v0.13.0 Web 交互与静音分析证据摘要
+
+| Workshop ID | 本轮验证路径 | 观察 |
+| --- | --- | --- |
+| 3683176053 | 官方 Codex 隔离 OOPIF；显式 `webInteractive` 开关；父页面真实 pointer press/release；Web Audio 零增益汇 | 开启时 iframe `pointer-events:auto`，父级命中返回隔离 iframe，作者 `btn-play` 收到一次真实点击；关闭后恢复 `pointer-events:none`/`z-index:-1`，同样点击不再到达作者界面。`AudioContext=running`、128 bins、被捕获媒体解除静音、静音箱 gain=0；同上下文 440 Hz 实测使分析器能量 1347/峰值 255，静音输出路径不变 |
 
 | Workshop ID | 本轮验证路径 | 观察 |
 | --- | --- | --- |
@@ -128,5 +134,5 @@ Scene 原生判定 = 包内实际 shader 经无 `eval` 翻译器预处理 + 已�
 
 - 文字 / 字体原生排版、SceneScript、animationlayers / 骨骼动画、受限子集之外的 rope / ropetrail / spritetrail 与音频反应；依赖这些能力的 Scene 不会因为其他效果可运行而放行。
 - `cursorripple` 只放行本机 3656628849 的重复验证配置：`PERSPECTIVE=1`、`REFLECTION=1`、`SHADING=0`、`MASK=0` 与精确双反馈图绑定；带碰撞遮罩、着色或其它透视参数的变体仍为 experimental。
-- Web 的作者控件输入转发、系统音频输出、ES module 导入桥与外网 CORS 仍在 W1 评估中；默认保持静音与 Codex DOM 隔离。
+- Web 的可听音频输出、ES module 导入桥与外网 CORS 仍未放行；默认保持静音与 Codex DOM 隔离，作者界面输入仅在管理页显式开启 Web 交互模式时接收。
 

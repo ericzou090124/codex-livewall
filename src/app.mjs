@@ -13,7 +13,7 @@ import { VERSION } from './paths.mjs';
 import { CacheGovernor, CircuitBreaker, MIB, RESOURCE_LIMITS } from './resource-governor.mjs';
 
 const CHUNK_BYTES = 256 * 1024;
-const SCENE_RUNTIME_BUILD = '0.12.0-fade.1';
+const SCENE_RUNTIME_BUILD = '0.13.0';
 const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' };
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
@@ -197,7 +197,7 @@ export class LiveWallService {
 
   runtimeConfig(config) {
     return {
-      crossfadeMs: config.crossfadeMs, loopCrossfadeSeconds: config.loopCrossfadeSeconds, fit: config.fit, overlayOpacity: config.overlayOpacity, glassScrim: config.glassScrim, appearance: config.appearance,
+      crossfadeMs: config.crossfadeMs, loopCrossfadeSeconds: config.loopCrossfadeSeconds, fit: config.fit, overlayOpacity: config.overlayOpacity, glassScrim: config.glassScrim, appearance: config.appearance, webInteractive: config.webInteractive === true,
       resourceLimits: { targetFps: RESOURCE_LIMITS.targetFps, frameBudgetMs: RESOURCE_LIMITS.frameBudgetMs, gpuSoftBytes: RESOURCE_LIMITS.gpuSoftBytes, gpuHardBytes: RESOURCE_LIMITS.gpuHardBytes, maxSlowFrames: 12 },
     };
   }
@@ -313,8 +313,14 @@ export class LiveWallService {
       } else {
         record.autoplay = await this.connection.evaluate(`(()=>{const media=[...document.querySelectorAll('video,audio')];if(!media.length||media.some((item)=>!item.paused))return 'already-playing';let count=0;for(const item of media){item.muted=true;if(item.paused&&item.readyState>=2){const result=item.play();if(result?.catch)result.catch(()=>{});count+=1}}return count?'muted-media-play':'no-action'})()`, { sessionId, timeoutMs: 5000 });
       }
-      await sleep(350); const status = await this.connection.evaluate(`window.__LIVEWALL_WEB__?.getStatus?.() || {readyState:document.readyState}`, { sessionId, timeoutMs: 5000 });
-      const sourceBytes = prepared.sourceBytes; const result = { type: 'web', bytes: sourceBytes, ms: Date.now() - started, sessionId, targetId: frame.targetId, status, requests: record.requests.length, errors: [...record.errors, ...record.consoleErrors], lastUsed: Date.now() };
+      await sleep(350);
+      // Only media explicitly captured by the author's Web Audio graph may be
+      // unmuted. Its destination is the zero-gain sink installed by prelude;
+      // plain media elements remain muted. This restores non-zero analyser
+      // data for visualizers without allowing audio output.
+      record.audioRouting = await this.connection.evaluate(`(()=>{const media=[...document.querySelectorAll('video,audio')];let analysis=0;for(const item of media){if(item.__livewallAudioRouted){item.muted=false;analysis+=1}}return {elements:media.length,routed:media.filter(item=>item.__livewallAudioRouted).length,analysisUnmuted:analysis,plainMuted:media.filter(item=>!item.__livewallAudioRouted&&item.muted).length,silentSink:Boolean(window.__LIVEWALL_SILENT_AUDIO_PATCH__)}})()`, { sessionId, timeoutMs: 5000 });
+      const status = await this.connection.evaluate(`window.__LIVEWALL_WEB__?.getStatus?.() || {readyState:document.readyState}`, { sessionId, timeoutMs: 5000 });
+      const sourceBytes = prepared.sourceBytes; const result = { type: 'web', bytes: sourceBytes, ms: Date.now() - started, sessionId, targetId: frame.targetId, status, audioRouting: record.audioRouting, requests: record.requests.length, errors: [...record.errors, ...record.consoleErrors], lastUsed: Date.now() };
       this.delivered.set(id, result); this.log(`mounted Web wallpaper ${id} '${item.title}' in isolated Chromium (${prepared.scripts.length} script(s), ${sourceBytes} source bytes, ${record.requests.length} intercepted asset response(s))`); return result;
     } catch (error) {
       if (sessionId) { try { await this.connection.sendSession('Fetch.disable', {}, sessionId, 2000); } catch {} try { await this.connection.send('Target.detachFromTarget', { sessionId }); } catch {} this.webSessions.delete(sessionId); }

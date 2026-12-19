@@ -112,9 +112,44 @@ export function prepareWebPackage(item) {
       const values = new Map(); const storage = { get length(){return values.size}, clear(){values.clear()}, getItem(key){key=String(key);return values.has(key)?values.get(key):null}, setItem(key,value){values.set(String(key),String(value))}, removeItem(key){values.delete(String(key))}, key(index){return [...values.keys()][index]??null} };
       Object.defineProperty(window, 'sessionStorage', { value: storage, configurable: true });
     }
+    // Web Audio can drive a visualizer without producing audible output. Route
+    // every connection to the real destination through a zero-gain sink so an
+    // analyser still receives the author's signal while speakers stay silent.
+    try {
+      const proto = window.AudioNode && window.AudioNode.prototype;
+      if (proto && proto.connect && !window.__LIVEWALL_SILENT_AUDIO_PATCH__) {
+        const connect = proto.connect;
+        Object.defineProperty(window, '__LIVEWALL_SILENT_AUDIO_PATCH__', { value: true });
+        proto.connect = function(destination, ...args) {
+          try {
+            const context = this.context;
+            if (context && destination === context.destination) {
+              if (!context.__livewallSilentSink) {
+                const sink = context.createGain(); sink.gain.value = 0;
+                connect.call(sink, context.destination);
+                context.__livewallSilentSink = sink;
+              }
+              return connect.call(this, context.__livewallSilentSink, ...args);
+            }
+          } catch {}
+          return connect.call(this, destination, ...args);
+        };
+      }
+      const audio = window.AudioContext || window.webkitAudioContext;
+      if (audio && audio.prototype.createMediaElementSource && !audio.prototype.__livewallSilentSourcePatch) {
+        const createSource = audio.prototype.createMediaElementSource;
+        audio.prototype.createMediaElementSource = function(media) {
+          const source = createSource.call(this, media);
+          try { media.__livewallAudioRouted = true; } catch {}
+          return source;
+        };
+        Object.defineProperty(audio.prototype, '__livewallSilentSourcePatch', { value: true });
+      }
+    } catch {}
     const metrics = { frames: 0, total: 0, fps: 0, last: performance.now(), time: 0 };
-    const api = window.__LIVEWALL_WEB__ = { mode: 'isolated-chromium', assetOrigin: ${JSON.stringify(WEB_ASSET_ORIGIN)}, quality: 'native-web', paused: false, metrics };
+    const api = window.__LIVEWALL_WEB__ = { mode: 'isolated-chromium', assetOrigin: ${JSON.stringify(WEB_ASSET_ORIGIN)}, quality: 'native-web', paused: false, metrics, silentAudioRouting: true };
     api.getStatus = () => ({ readyState: document.readyState, title: document.title, viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio }, metrics: { ...metrics }, paused: api.paused, canvases: [...document.querySelectorAll('canvas')].map((canvas) => ({ width: canvas.width, height: canvas.height })), videos: [...document.querySelectorAll('video')].map((video) => ({ readyState: video.readyState, paused: video.paused, width: video.videoWidth, height: video.videoHeight })) });
+    api.mediaRouting = () => [...document.querySelectorAll('video,audio')].map((media) => ({ tag: media.tagName, routedToAnalyser: Boolean(media.__livewallAudioRouted), muted: media.muted, paused: media.paused }));
     const frame = (now) => { if (!api.paused) { metrics.total += 1; metrics.frames += 1; if (now - metrics.last >= 1000) { metrics.fps = Math.round(metrics.frames * 10000 / (now - metrics.last)) / 10; metrics.frames = 0; metrics.last = now; metrics.time = now / 1000; } } else { metrics.frames = 0; metrics.last = now; } requestAnimationFrame(frame); };
     requestAnimationFrame(frame);
   })();`;

@@ -1,4 +1,10 @@
-# Codex LiveWall v0.12.0 架构
+# Codex LiveWall v0.13.0 架构
+
+## v0.13.0 Web 交互与音频分析隔离
+
+- `webInteractive` 是 schema 4 的新布尔配置，默认 `false`。`runtimeConfig` 将它只传给客户端运行时；只有 `externalNodes` 中确有 Web iframe 时才添加 `clw-web-interactive`。该显式状态把舞台临时提升到 Codex 之上并仅给 Web iframe 恢复指针事件；关闭配置或移除 Web 节点时 `applyMode()` 恢复默认 Native Glass 层级。
+- Web 预执行代码在作者脚本之前包装 `AudioNode.connect`：任何到真实 `AudioContext.destination` 的连接都改接每上下文唯一的零增益 GainNode，再由该汇节点连接真实 destination。包装 `createMediaElementSource` 只为被作者音频图捕获的媒体设置内部标记；主控仅解除这些元素的静音，普通 `<video>/<audio>` 保持静音。
+- 该路由不执行 `eval`，不修改壁纸文件，不改变 `sandbox="allow-scripts"` 与 OOPIF 边界。诊断 API `mediaRouting()` 只返回标签、是否进入分析图、muted/paused，不泄露项目路径或媒体内容。
 
 ## v0.12.0 M7 效果准入与资源边界
 

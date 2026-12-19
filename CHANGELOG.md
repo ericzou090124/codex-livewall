@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.0 — 2026-12-20
+
+### Added
+
+- Opt-in **Web 壁纸交互模式** (`webInteractive`, default `false`, available from the loopback management panel). While a native Web wallpaper is active, the explicit mode temporarily raises its isolated iframe above Codex and enables pointer input; closing the switch immediately returns to the default non-interactive Native Glass stage. Video and Scene never enter this mode.
+- Silent Web Audio analysis routing: the Web prelude redirects connections to `AudioContext.destination` through a zero-gain sink and marks only media captured by `createMediaElementSource`. Those captured elements may be unmuted for analysis while speakers remain silent; ordinary media elements remain muted.
+
+### Verification
+
+- Official Codex OOPIF probe on `3683176053` with interaction enabled: the iframe became `pointer-events:auto`, the parent-stage hit test returned the isolated iframe, and a real parent-level pointer press/release reached the author's `btn-play` control (`clicks=1`). After disabling through the management API, the stage returned to `z-index:-1`, `pointer-events:none`, and the same parent click no longer reached the author control (`clicks` unchanged).
+- Official OOPIF with silent routing: `AudioContext.state=running`, 128 analyser bins, the native `paper_plane.webm` was marked captured/routed, and the sink gain was `0`. The selected clip itself measured zero analyser energy; a temporary 440 Hz oscillator connected to the same author context proved the live patched graph reaches the analyser with energy `1347` and peak `255` while the sink remains at gain `0`. This verifies the silent analysis path rather than claiming that every source clip carries an audible track.
+- Automated suite: **66/66** tests pass. The added regression executes the generated Web prelude against mocked Web Audio nodes and asserts the destination reroute, zero gain, captured-media marker and diagnostic API.
+
 ## 0.12.0 — 2026-12-19
 
 ### Added

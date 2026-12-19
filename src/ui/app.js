@@ -57,6 +57,7 @@ function renderControls() {
   $('#fadeOutput').textContent = `${config.crossfadeMs} ms`;
   $('#scrimOutput').textContent = `${Math.round(config.glassScrim * 100)}%`;
   $('#customToggle').checked = config.playlist.length > 0;
+  $('#webInteractiveToggle').checked = config.webInteractive === true;
   $$('.choice[data-order]').forEach((button) => button.classList.toggle('on', button.dataset.order === config.order));
   $$('.choice[data-fit]').forEach((button) => button.classList.toggle('on', button.dataset.fit === config.fit));
   $('#playCustomBtn').hidden = config.playlist.length === 0;
@@ -152,6 +153,7 @@ $('#scrimInput').addEventListener('input', (event) => { $('#scrimOutput').textCo
 $$('.choice[data-order]').forEach((button) => button.addEventListener('click', () => patch({ order: button.dataset.order })));
 $$('.choice[data-fit]').forEach((button) => button.addEventListener('click', () => patch({ fit: button.dataset.fit })));
 $('#customToggle').addEventListener('change', (event) => { if (event.target.checked) { const initial = status.state.currentId ? [status.state.currentId] : status.library.items.filter((item) => item.playable).slice(0, 1).map((item) => item.id); patch({ playlist: initial }); } else patch({ playlist: [] }); });
+$('#webInteractiveToggle').addEventListener('change', (event) => { patch({ webInteractive: event.target.checked }); toast(event.target.checked ? 'Web 交互模式已开启；关闭此开关可恢复 Codex 界面' : 'Web 交互模式已关闭'); });
 $('#libraryGrid').addEventListener('click', (event) => {
   const pick = event.target.closest('[data-pick]'); if (pick) { const id = pick.dataset.pick; const list = new Set(status.config.playlist); if (list.has(id)) list.delete(id); else list.add(id); patch({ playlist: [...list] }); return; }
   const play = event.target.closest('[data-play]'); if (play) { const item = status.library.items.find((entry) => entry.id === play.dataset.play); act('play', { id: play.dataset.play }); toast(item ? `正在切换 ${TYPE_LABEL[item.type] || ''} 壁纸…` : '正在切换壁纸…'); }

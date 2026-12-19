@@ -14,6 +14,7 @@ test('defaults target five minute random rotation and safe bounded playback', ()
   assert.equal(DEFAULT_CONFIG.warmAllVideos, true);
   assert.equal(DEFAULT_CONFIG.cacheBudgetMB, 512);
   assert.equal(DEFAULT_CONFIG.fit, 'cover');
+  assert.equal(DEFAULT_CONFIG.webInteractive, false);
   assert.equal(DEFAULT_CONFIG.schemaVersion, 4);
   assert.deepEqual(DEFAULT_CONFIG.playlist, []);
 });
@@ -29,6 +30,8 @@ test('normalizer validates enum values, de-duplicates playlist and clamps ranges
   assert.equal(normalizeConfig({ appearance: 'auto' }).appearance, 'livewall');
   assert.equal(normalizeConfig({ fit: 'cover' }).fit, 'cover');
   assert.equal(normalizeConfig({ fit: 'contain' }).fit, 'contain');
+  assert.equal(normalizeConfig({ webInteractive: true }).webInteractive, true);
+  assert.equal(normalizeConfig({ webInteractive: 'yes' }).webInteractive, false);
   assert.equal(normalizeConfig({ schemaVersion: 2, fit: 'contain' }).fit, 'cover');
   assert.equal(normalizeConfig({ schemaVersion: 2, fit: 'contain' }).schemaVersion, 4);
   assert.throws(() => normalizeConfig({ order: 'shuffle' }), /random or sequential/);

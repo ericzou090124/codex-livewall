@@ -11,7 +11,7 @@
   <div class="ambient a1"></div><div class="ambient a2"></div>
   <header class="topbar">
     <div class="brand"><div class="mark"><span></span></div><div><strong>Codex LiveWall</strong><small>原生高帧率动态壁纸引擎 · Video / Scene / Web</small></div></div>
-    <div class="top-status"><span id="connDot" class="dot"></span><span id="connText">正在连接…</span><span class="version" id="version">v0.12.0</span></div>
+    <div class="top-status"><span id="connDot" class="dot"></span><span id="connText">正在连接…</span><span class="version" id="version">v0.13.0</span></div>
   </header>
 
   <main>
@@ -49,6 +49,7 @@
           <div class="field"><label>选择方式</label><div class="choice-grid"><button data-order="random" class="choice"><b>随机</b><small>避开当前壁纸</small></button><button data-order="sequential" class="choice"><b>顺序</b><small>按列表依次播放</small></button></div></div>
           <div class="field"><label>壁纸适应</label><div class="choice-grid"><button data-fit="cover" class="choice"><b>铺满整个界面</b><small>默认填满窗口，裁掉超出的边缘</small></button><button data-fit="contain" class="choice"><b>完整适应</b><small>可选：保留完整画面，异形比例 Scene 使用模糊延展</small></button></div><small>默认对所有 Video、Scene 与 Web 壁纸使用等比铺满，窗口边缘不再出现黑框；选择“完整适应”可保留完整竖屏人物，但可能出现留白或需要延展填充。</small></div>
           <div class="field switch-row"><div><label for="customToggle">使用自定义列表</label><small>关闭时自动纳入以后新增的全部原生可播壁纸</small></div><label class="switch"><input id="customToggle" type="checkbox"><i></i></label></div>
+          <div class="field switch-row"><div><label for="webInteractiveToggle">Web 壁纸交互模式</label><small>默认关闭。开启后仅原生 Web 覆盖窗口并接收作者界面的指针、滚轮与键盘输入；从本管理页关闭即可立即恢复 Codex，音频分析仍保持静音输出。</small></div><label class="switch"><input id="webInteractiveToggle" type="checkbox"><i></i></label></div>
           <div class="field range-row"><div><label for="fadeInput">切换淡化</label><output id="fadeOutput">1200 ms</output></div><input id="fadeInput" type="range" min="250" max="5000" step="50"></div>
           <div class="field range-row"><div><label for="scrimInput">玻璃模式背景压暗</label><output id="scrimOutput">82%</output></div><input id="scrimInput" type="range" min="20" max="100" step="1"></div>
           <div class="field runtime-note"><div class="note-icon">i</div><div><b>三后端统一质量线</b><p>Video 原始文件直通；Scene 由 LiveWall 自有 WebGL2 渲染；Web 在隔离 Chromium 中运行原项目。未完成的场景效果明确标为实验性，不用截图或低帧率转码冒充。</p></div></div>

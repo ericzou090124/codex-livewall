@@ -1,7 +1,7 @@
 /** Browser-side runtime. This function is serialized and injected through CDP. */
 export function installCodexLiveWall(initialConfig) {
   const KEY = '__CODEX_LIVEWALL__';
-  const VERSION = '0.12.0';
+  const VERSION = '0.13.0';
   window[KEY]?.destroy?.();
 
   let config = { ...initialConfig };
@@ -26,6 +26,11 @@ export function installCodexLiveWall(initialConfig) {
     #codex-livewall-stage.clw-standalone{z-index:2147479000!important;opacity:var(--clw-overlay-opacity,.24)!important;background:transparent!important}
     #codex-livewall-stage video.clw-video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;display:block!important;pointer-events:none!important;user-select:none!important;background:#080c13!important;border:0!important;outline:0!important;will-change:opacity}
     #codex-livewall-stage .clw-external{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;display:block!important;border:0!important;outline:0!important;pointer-events:none!important;user-select:none!important;will-change:opacity;background:transparent!important}
+    /* Explicit interactive Web mode temporarily places the isolated iframe above Codex so
+       author pointer/wheel/keyboard controls receive real input. Closing the toggle in the
+       loopback management panel immediately returns the wallpaper behind Codex. */
+    #codex-livewall-stage.clw-web-interactive{z-index:2147479000!important;pointer-events:auto!important;background:#080c13!important}
+    #codex-livewall-stage.clw-web-interactive .clw-external[data-livewall-external="web"]{pointer-events:auto!important;user-select:auto!important}
 
     /* Codex LiveWall native glass surfaces. Written against the rendered Codex geometry; no Dream Skin rules are loaded. */
     html[data-codex-livewall="livewall"]{color-scheme:dark!important;--clw-panel:rgba(9,15,25,.72);--clw-line:rgba(175,210,255,.12);--clw-highlight:rgba(190,225,255,.09)}
@@ -95,6 +100,7 @@ export function installCodexLiveWall(initialConfig) {
     const current = mode();
     stage.classList.toggle('clw-livewall', current === 'livewall');
     stage.classList.toggle('clw-standalone', current === 'standalone');
+    stage.classList.toggle('clw-web-interactive', config.webInteractive === true && [...externalNodes.values()].some((node) => node.dataset.livewallExternal === 'web'));
     stage.style.setProperty('--clw-overlay-opacity', String(config.overlayOpacity));
     stage.style.setProperty('--clw-glass-scrim', String(config.glassScrim ?? 0.24));
     if (current === 'livewall') root.setAttribute('data-codex-livewall', 'livewall');
@@ -405,12 +411,12 @@ export function installCodexLiveWall(initialConfig) {
         node.setAttribute('tabindex', '-1');
         node.setAttribute('aria-hidden', 'true');
       }
-      stage.appendChild(node); externalNodes.set(key, node); return { id: key, tag: node.tagName };
+      stage.appendChild(node); externalNodes.set(key, node); if (kind === 'web') applyMode(); return { id: key, tag: node.tagName };
     },
     externalNode(id) { return externalNodes.get(String(id)) || null; },
     removeExternal(id) {
       const key = String(id); const node = externalNodes.get(key);
-      if (node) { if (node.tagName === 'IFRAME') { try { node.src = 'about:blank'; } catch {} } node.remove(); externalNodes.delete(key); }
+      if (node) { if (node.tagName === 'IFRAME') { try { node.src = 'about:blank'; } catch {} } node.remove(); externalNodes.delete(key); applyMode(); }
       return !externalNodes.has(key);
     },
     externalIds() { return [...externalNodes.keys()]; },
